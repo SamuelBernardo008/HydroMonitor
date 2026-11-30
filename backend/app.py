@@ -1,11 +1,18 @@
 import os
+import random
+import secrets
+import smtplib
 import sqlite3
-from datetime import datetime
+from datetime import datetime, timedelta
+from email.mime.multipart import MIMEMultipart
+from email.mime.text import MIMEText
+
+import requests as http_requests
 from dotenv import load_dotenv
 from flask import Flask, jsonify, request
 from flask_cors import CORS
-from werkzeug.security import generate_password_hash, check_password_hash
 from itsdangerous import URLSafeTimedSerializer
+from werkzeug.security import check_password_hash, generate_password_hash
 
 load_dotenv()
 
@@ -13,6 +20,14 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(BASE_DIR, "data")
 os.makedirs(DATA_DIR, exist_ok=True)
 DB_FILE = os.path.join(DATA_DIR, "hydrosaver.db")
+
+GITHUB_CLIENT_ID = os.environ.get("GITHUB_CLIENT_ID", "")
+GITHUB_CLIENT_SECRET = os.environ.get("GITHUB_CLIENT_SECRET", "")
+
+SMTP_SERVER = os.environ.get("SMTP_SERVER", "smtp.gmail.com")
+SMTP_PORT = int(os.environ.get("SMTP_PORT", 587))
+SMTP_EMAIL = os.environ.get("SMTP_EMAIL", "")
+SMTP_PASSWORD = os.environ.get("SMTP_PASSWORD", "")
 
 app = Flask(__name__)
 app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY", "hydrosaver-chave-secreta-2026")
@@ -52,6 +67,15 @@ def init_db():
             criado_em TEXT
         )
     """)
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS codigos_recuperacao (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            email TEXT NOT NULL,
+            codigo TEXT NOT NULL,
+            expira_em TEXT NOT NULL,
+            usado BOOLEAN DEFAULT 0
+        )
+    """)
     conn.commit()
     conn.close()
 
@@ -59,8 +83,90 @@ def init_db():
 init_db()
 
 
+def autenticar_ou_criar_usuario_social(nome, email):
+    """Localiza o usuário pelo e-mail no SQLite ou cria automaticamente e retorna token + dados."""
+    email = email.strip().lower()
+    nome = (nome or email.split("@")[0]).strip()
+    agora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+    conn = sqlite3.connect(DB_FILE)
+    conn.row_factory = sqlite3.Row
+    cursor = conn.cursor()
+
+    usuario = cursor.execute(
+        "SELECT id, nome, email FROM usuarios WHERE email = ?",
+        (email,),
+    ).fetchone()
+
+    if not usuario:
+        senha_aleatoria_hash = generate_password_hash(secrets.token_hex(32))
+        cursor.execute(
+            "INSERT INTO usuarios (nome, email, senha_hash, criado_em) VALUES (?, ?, ?, ?)",
+            (nome, email, senha_aleatoria_hash, agora),
+        )
+        conn.commit()
+        user_id = cursor.lastrowid
+    else:
+        user_id = usuario["id"]
+        nome = usuario["nome"]
+
+    conn.close()
+
+    token = serializer.dumps({"user_id": user_id, "email": email})
+    return {
+        "token": token,
+        "usuario": {
+            "id": user_id,
+            "nome": nome,
+            "email": email,
+        },
+    }
+
+
+def enviar_email_codigo(destinatario, nome, codigo):
+    """Envia um e-mail HTML com o código de recuperação de 6 dígitos via SMTP."""
+    if not SMTP_EMAIL or not SMTP_PASSWORD:
+        raise RuntimeError("SMTP_EMAIL ou SMTP_PASSWORD não configurados no .env.")
+
+    msg = MIMEMultipart("alternative")
+    msg["Subject"] = f"{codigo} é o seu código de recuperação - HydroMonitor"
+    msg["From"] = f"HydroMonitor <{SMTP_EMAIL}>"
+    msg["To"] = destinatario
+
+    texto_simples = (
+        f"Olá, {nome}!\n\n"
+        f"Seu código de verificação para redefinir a senha no HydroMonitor é: {codigo}\n"
+        f"Este código expira em 10 minutos.\n\n"
+        f"Se você não solicitou essa alteração, ignore este e-mail."
+    )
+
+    html = f"""
+    <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 460px; margin: 0 auto; background: #0b1320; color: #e2e8f0; border-radius: 16px; padding: 32px; border: 1px solid rgba(0, 229, 255, 0.25);">
+      <h2 style="margin: 0 0 8px; color: #00e5ff; letter-spacing: 1px;">HIDROMONITOR</h2>
+      <p style="margin: 0 0 20px; font-size: 15px; color: #cbd5e1;">Olá, <strong>{nome}</strong>!</p>
+      <p style="margin: 0 0 20px; font-size: 14px; line-height: 1.5; color: #94a3b8;">
+        Recebemos uma solicitação para redefinir a senha da sua conta. Use o código abaixo para continuar:
+      </p>
+      <div style="background: rgba(0, 229, 255, 0.1); border: 1px solid rgba(0, 229, 255, 0.4); border-radius: 12px; padding: 18px; text-align: center; margin: 24px 0;">
+        <span style="font-size: 32px; font-weight: 700; letter-spacing: 8px; color: #ffffff; font-family: monospace;">{codigo}</span>
+      </div>
+      <p style="margin: 0; font-size: 13px; color: #64748b;">
+        Este código expira em <strong>10 minutos</strong>. Se você não solicitou a troca de senha, apenas ignore esta mensagem.
+      </p>
+    </div>
+    """
+
+    msg.attach(MIMEText(texto_simples, "plain", "utf-8"))
+    msg.attach(MIMEText(html, "html", "utf-8"))
+
+    with smtplib.SMTP(SMTP_SERVER, SMTP_PORT, timeout=10) as server:
+        server.starttls()
+        server.login(SMTP_EMAIL, SMTP_PASSWORD)
+        server.sendmail(SMTP_EMAIL, destinatario, msg.as_string())
+
+
 # ==========================================
-# ROTAS DE AUTENTICAÇÃO (LOGIN E CADASTRO)
+# ROTAS DE AUTENTICAÇÃO, OAUTH E RECUPERAÇÃO
 # ==========================================
 
 @app.route("/api/register", methods=["POST"])
@@ -124,6 +230,202 @@ def login():
             "email": usuario["email"],
         },
     }), 200
+
+
+@app.route("/api/forgot-password", methods=["POST"])
+def forgot_password():
+    dados = request.get_json(silent=True) or {}
+    email = (dados.get("email") or "").strip().lower()
+
+    if not email:
+        return jsonify({"erro": "Informe o e-mail cadastrado."}), 400
+
+    conn = sqlite3.connect(DB_FILE)
+    conn.row_factory = sqlite3.Row
+    usuario = conn.execute(
+        "SELECT id, nome FROM usuarios WHERE email = ?",
+        (email,),
+    ).fetchone()
+
+    if not usuario:
+        conn.close()
+        return jsonify({"erro": "Nenhuma conta encontrada com este e-mail."}), 404
+
+    codigo = f"{random.randint(0, 999999):06d}"
+    expira_em = (datetime.now() + timedelta(minutes=10)).strftime("%Y-%m-%d %H:%M:%S")
+
+    cursor = conn.cursor()
+    cursor.execute(
+        "UPDATE codigos_recuperacao SET usado = 1 WHERE email = ? AND usado = 0",
+        (email,),
+    )
+    cursor.execute(
+        "INSERT INTO codigos_recuperacao (email, codigo, expira_em) VALUES (?, ?, ?)",
+        (email, codigo, expira_em),
+    )
+    conn.commit()
+    conn.close()
+
+    try:
+        enviar_email_codigo(email, usuario["nome"], codigo)
+        return jsonify({
+            "mensagem": "Código enviado! Verifique sua caixa de entrada (ou spam)."
+        }), 200
+    except Exception as e:
+        return jsonify({
+            "erro": f"Falha ao enviar o e-mail de verificação: {str(e)}"
+        }), 500
+
+
+@app.route("/api/reset-password", methods=["POST"])
+def reset_password():
+    dados = request.get_json(silent=True) or {}
+    email = (dados.get("email") or "").strip().lower()
+    codigo = (dados.get("codigo") or "").strip()
+    nova_senha = dados.get("nova_senha") or ""
+
+    if not email or not codigo or len(nova_senha) < 6:
+        return jsonify({
+            "erro": "Preencha o código de 6 dígitos e uma nova senha com pelo menos 6 caracteres."
+        }), 400
+
+    conn = sqlite3.connect(DB_FILE)
+    conn.row_factory = sqlite3.Row
+    registro = conn.execute(
+        """
+        SELECT id, codigo, expira_em
+        FROM codigos_recuperacao
+        WHERE email = ? AND usado = 0
+        ORDER BY id DESC LIMIT 1
+        """,
+        (email,),
+    ).fetchone()
+
+    if not registro:
+        conn.close()
+        return jsonify({"erro": "Nenhum código ativo encontrado. Solicite um novo."}), 400
+
+    expira_em = datetime.strptime(registro["expira_em"], "%Y-%m-%d %H:%M:%S")
+    if datetime.now() > expira_em:
+        conn.execute("UPDATE codigos_recuperacao SET usado = 1 WHERE id = ?", (registro["id"],))
+        conn.commit()
+        conn.close()
+        return jsonify({"erro": "Este código expirou (limite de 10 minutos). Solicite um novo."}), 400
+
+    if registro["codigo"] != codigo:
+        conn.close()
+        return jsonify({"erro": "Código de verificação incorreto."}), 401
+
+    novo_hash = generate_password_hash(nova_senha)
+    cursor = conn.cursor()
+    cursor.execute(
+        "UPDATE usuarios SET senha_hash = ? WHERE email = ?",
+        (novo_hash, email),
+    )
+    cursor.execute(
+        "UPDATE codigos_recuperacao SET usado = 1 WHERE id = ?",
+        (registro["id"],),
+    )
+    conn.commit()
+    conn.close()
+
+    return jsonify({"mensagem": "Senha alterada com sucesso! Agora você já pode entrar."}), 200
+
+
+@app.route("/api/auth/google", methods=["POST"])
+def auth_google():
+    dados = request.get_json(silent=True) or {}
+    access_token = dados.get("access_token")
+
+    if not access_token:
+        return jsonify({"erro": "Token do Google não fornecido."}), 400
+
+    try:
+        resp = http_requests.get(
+            "https://www.googleapis.com/oauth2/v3/userinfo",
+            headers={"Authorization": f"Bearer {access_token}"},
+            timeout=6,
+        )
+
+        if resp.status_code != 200:
+            return jsonify({"erro": "Token do Google inválido ou expirado."}), 401
+
+        google_info = resp.json()
+        email = google_info.get("email")
+        nome = google_info.get("name")
+
+        if not email:
+            return jsonify({"erro": "E-mail não retornado pela conta Google."}), 400
+
+        resultado = autenticar_ou_criar_usuario_social(nome, email)
+        return jsonify(resultado), 200
+
+    except Exception as e:
+        return jsonify({"erro": f"Erro ao autenticar com Google: {str(e)}"}), 500
+
+
+@app.route("/api/auth/github", methods=["POST"])
+def auth_github():
+    dados = request.get_json(silent=True) or {}
+    code = dados.get("code")
+
+    if not code:
+        return jsonify({"erro": "Código de autorização do GitHub não fornecido."}), 400
+
+    if not GITHUB_CLIENT_ID or not GITHUB_CLIENT_SECRET:
+        return jsonify({"erro": "Credenciais do GitHub não configuradas no servidor."}), 500
+
+    try:
+        token_resp = http_requests.post(
+            "https://github.com/login/oauth/access_token",
+            headers={"Accept": "application/json"},
+            data={
+                "client_id": GITHUB_CLIENT_ID,
+                "client_secret": GITHUB_CLIENT_SECRET,
+                "code": code,
+            },
+            timeout=6,
+        )
+        token_data = token_resp.json()
+        access_token = token_data.get("access_token")
+
+        if not access_token:
+            return jsonify({"erro": "Não foi possível obter o token do GitHub."}), 401
+
+        user_resp = http_requests.get(
+            "https://api.github.com/user",
+            headers={
+                "Authorization": f"Bearer {access_token}",
+                "Accept": "application/json",
+            },
+            timeout=6,
+        )
+        gh_user = user_resp.json()
+        email = gh_user.get("email")
+        nome = gh_user.get("name") or gh_user.get("login")
+
+        if not email:
+            emails_resp = http_requests.get(
+                "https://api.github.com/user/emails",
+                headers={
+                    "Authorization": f"Bearer {access_token}",
+                    "Accept": "application/json",
+                },
+                timeout=6,
+            )
+            if emails_resp.status_code == 200:
+                emails_list = emails_resp.json()
+                primary = next((e["email"] for e in emails_list if e.get("primary")), None)
+                email = primary or (emails_list[0]["email"] if emails_list else None)
+
+        if not email:
+            return jsonify({"erro": "Não foi possível obter um e-mail da conta GitHub."}), 400
+
+        resultado = autenticar_ou_criar_usuario_social(nome, email)
+        return jsonify(resultado), 200
+
+    except Exception as e:
+        return jsonify({"erro": f"Erro ao autenticar com GitHub: {str(e)}"}), 500
 
 
 # ==========================================
