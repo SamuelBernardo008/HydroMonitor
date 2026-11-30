@@ -1,8 +1,13 @@
 import os
 import sqlite3
 from datetime import datetime
+from dotenv import load_dotenv
 from flask import Flask, jsonify, request
 from flask_cors import CORS
+from werkzeug.security import generate_password_hash, check_password_hash
+from itsdangerous import URLSafeTimedSerializer
+
+load_dotenv()
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(BASE_DIR, "data")
@@ -10,7 +15,10 @@ os.makedirs(DATA_DIR, exist_ok=True)
 DB_FILE = os.path.join(DATA_DIR, "hydrosaver.db")
 
 app = Flask(__name__)
+app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY", "hydrosaver-chave-secreta-2026")
 CORS(app)
+
+serializer = URLSafeTimedSerializer(app.config["SECRET_KEY"])
 
 
 def init_db():
@@ -35,12 +43,92 @@ def init_db():
             executado BOOLEAN DEFAULT 0
         )
     """)
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS usuarios (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            nome TEXT NOT NULL,
+            email TEXT NOT NULL UNIQUE,
+            senha_hash TEXT NOT NULL,
+            criado_em TEXT
+        )
+    """)
     conn.commit()
     conn.close()
 
 
 init_db()
 
+
+# ==========================================
+# ROTAS DE AUTENTICAÇÃO (LOGIN E CADASTRO)
+# ==========================================
+
+@app.route("/api/register", methods=["POST"])
+def register():
+    dados = request.get_json(silent=True) or {}
+    nome = (dados.get("nome") or "").strip()
+    email = (dados.get("email") or "").strip().lower()
+    senha = dados.get("senha") or ""
+
+    if not nome or not email or len(senha) < 6:
+        return jsonify({
+            "erro": "Preencha nome, e-mail e uma senha com pelo menos 6 caracteres."
+        }), 400
+
+    senha_hash = generate_password_hash(senha)
+    agora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+    try:
+        conn = sqlite3.connect(DB_FILE)
+        cursor = conn.cursor()
+        cursor.execute(
+            "INSERT INTO usuarios (nome, email, senha_hash, criado_em) VALUES (?, ?, ?, ?)",
+            (nome, email, senha_hash, agora),
+        )
+        conn.commit()
+        conn.close()
+        return jsonify({"mensagem": "Usuário cadastrado com sucesso!"}), 201
+    except sqlite3.IntegrityError:
+        return jsonify({"erro": "Este e-mail já está cadastrado."}), 409
+    except Exception as e:
+        return jsonify({"erro": f"Erro ao cadastrar usuário: {str(e)}"}), 500
+
+
+@app.route("/api/login", methods=["POST"])
+def login():
+    dados = request.get_json(silent=True) or {}
+    email = (dados.get("email") or "").strip().lower()
+    senha = dados.get("senha") or ""
+
+    if not email or not senha:
+        return jsonify({"erro": "Informe e-mail e senha."}), 400
+
+    conn = sqlite3.connect(DB_FILE)
+    conn.row_factory = sqlite3.Row
+    usuario = conn.execute(
+        "SELECT id, nome, email, senha_hash FROM usuarios WHERE email = ?",
+        (email,),
+    ).fetchone()
+    conn.close()
+
+    if not usuario or not check_password_hash(usuario["senha_hash"], senha):
+        return jsonify({"erro": "E-mail ou senha inválidos."}), 401
+
+    token = serializer.dumps({"user_id": usuario["id"], "email": usuario["email"]})
+
+    return jsonify({
+        "token": token,
+        "usuario": {
+            "id": usuario["id"],
+            "nome": usuario["nome"],
+            "email": usuario["email"],
+        },
+    }), 200
+
+
+# ==========================================
+# ROTAS DE TELEMETRIA, HISTÓRICO E COMANDOS
+# ==========================================
 
 @app.route("/api/telemetria", methods=["POST"])
 def receber_telemetria():
@@ -126,4 +214,6 @@ def enviar_comando():
 
 
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=5000, debug=True)
+    port = int(os.environ.get("FLASK_PORT", 5000))
+    debug = os.environ.get("FLASK_DEBUG", "True").lower() == "true"
+    app.run(host="0.0.0.0", port=port, debug=debug)

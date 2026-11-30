@@ -9,5 +9,6 @@ dependencies = [
     "flask-cors>=6.0.5",
     "pyjwt>=2.15.1",
     "pyserial>=3.5",
+    "python-dotenv>=1.2.4",
     "requests>=2.34.2",
 ]
