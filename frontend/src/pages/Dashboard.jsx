@@ -25,10 +25,12 @@ import {
   LogOut,
   Gauge,
   Hand,
+  MapPin,
 } from "lucide-react";
 import "../themes.css";
 import "./Dashboard.css";
 import { ThemeMenu } from "../components/ThemeMenu";
+import MapaSaoPaulo3D from "../components/MapaSaoPaulo3D";
 
 const API_URL = import.meta.env.VITE_API_URL || "http://192.168.137.71:5000";
 const RASPBERRY_IP = import.meta.env.VITE_MQTT_HOST || "192.168.137.71";
@@ -78,6 +80,7 @@ export default function Dashboard({ usuario, onLogout }) {
   const [theme, setTheme] = useState(() => {
     return localStorage.getItem("hydrosaver-theme") || "dark";
   });
+  const [paginaAtual, setPaginaAtual] = useState("dashboard");
 
   const canvasRef = useRef(null);
   const chartRef = useRef(null);
@@ -98,7 +101,7 @@ export default function Dashboard({ usuario, onLogout }) {
 
   // --- INICIALIZAÇÃO DO GRÁFICO (Chart.js) ---
   useEffect(() => {
-    if (!canvasRef.current) return;
+    if (paginaAtual !== "dashboard" || !canvasRef.current) return;
     const initialTheme = localStorage.getItem("hydrosaver-theme") || "dark";
     const palette = CHART_PALETTES[initialTheme] || CHART_PALETTES.dark;
 
@@ -153,7 +156,7 @@ export default function Dashboard({ usuario, onLogout }) {
         chartRef.current = null;
       }
     };
-  }, []);
+  }, [paginaAtual]);
 
   // --- SINCRONIZA O TEMA NO HTML, LOCALSTORAGE E GRÁFICO ---
   useEffect(() => {
@@ -290,6 +293,31 @@ export default function Dashboard({ usuario, onLogout }) {
     }
   }
 
+  // --- PÁGINA DEDICADA: MAPA 3D & API PÚBLICA DE SÃO PAULO ---
+  if (paginaAtual === "mapa-sp") {
+    return (
+      <div className="app-shell">
+        <div className="top-bar">
+          <ThemeMenu theme={theme} setTheme={setTheme} />
+          <div className="user-bar">
+            <span className="user-badge">
+              Usuário: <strong>{usuario?.nome || "Usuário"}</strong>
+            </span>
+            <button type="button" className="btn-logout" onClick={onLogout}>
+              <LogOut size={15} />
+              <span>Sair</span>
+            </button>
+          </div>
+        </div>
+
+        <MapaSaoPaulo3D
+          usuario={usuario}
+          onVoltar={() => setPaginaAtual("dashboard")}
+        />
+      </div>
+    );
+  }
+
   // --- CÁLCULOS VISUAIS DO RESERVATÓRIO ---
   const tampaAberta = (telemetria?.luz ?? 0) > 200;
 
@@ -343,6 +371,14 @@ export default function Dashboard({ usuario, onLogout }) {
       <div className="top-bar">
         <ThemeMenu theme={theme} setTheme={setTheme} />
         <div className="user-bar">
+          <button
+            type="button"
+            className="btn-mapa-sp"
+            onClick={() => setPaginaAtual("mapa-sp")}
+          >
+            <MapPin size={15} />
+            <span>Mapa SP & API Pública</span>
+          </button>
           <span className="user-badge">
             Usuário: <strong>{usuario?.nome || "Usuário"}</strong>
           </span>
