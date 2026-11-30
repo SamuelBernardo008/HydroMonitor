@@ -87,7 +87,7 @@ export default function Auth({ onLoginSuccess }) {
           <div className="auth-logo">
             <Droplets size={28} className="header-icon" />
             <span>
-              HIDRO<span className="header-accent">SAVER</span>
+              HIDRO<span className="header-accent">MONITOR</span>
             </span>
           </div>
           <h1>{isRegistering ? "Criar Conta" : "Acessar Painel"}</h1>

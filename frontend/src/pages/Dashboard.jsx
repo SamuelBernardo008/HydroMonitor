@@ -23,9 +23,11 @@ import {
   Sun,
   ShieldCheck,
   LogOut,
+  Gauge,
+  Hand,
 } from "lucide-react";
-import "./Dashboard.css";
 import "../themes.css";
+import "./Dashboard.css";
 import { ThemeMenu } from "../components/ThemeMenu";
 
 const API_URL = import.meta.env.VITE_API_URL || "http://192.168.137.71:5000";
@@ -34,12 +36,12 @@ const PORTA_WEBSOCKETS = Number(import.meta.env.VITE_MQTT_PORT) || 9001;
 
 const CHART_PALETTES = {
   dark: {
-    border: "#00F5D4",
-    fill: "rgba(0, 187, 249, 0.18)",
+    border: "#2DF5DC",
+    fill: "rgba(25, 195, 255, 0.22)",
     pointBorder: "#00142F",
-    legend: "#cbd5e1",
-    ticks: "#93c5fd",
-    grid: "rgba(255, 255, 255, 0.08)",
+    legend: "#f5fbff",
+    ticks: "#cfe6ff",
+    grid: "rgba(150, 215, 255, 0.22)",
   },
   light: {
     border: "#0284c7",
@@ -340,7 +342,6 @@ export default function Dashboard({ usuario, onLogout }) {
     <div className="app-shell">
       <div className="top-bar">
         <ThemeMenu theme={theme} setTheme={setTheme} />
-
         <div className="user-bar">
           <span className="user-badge">
             Usuário: <strong>{usuario?.nome || "Usuário"}</strong>
@@ -352,24 +353,38 @@ export default function Dashboard({ usuario, onLogout }) {
         </div>
       </div>
 
-      <header className="header">
-        <h1>
-          <Droplets size={34} className="header-icon" />
-          <span>
-            HIDRO<span className="header-accent">SAVER</span>
+      <header className="brand-bar">
+        <div className="brand">
+          <span className="brand-mark">
+            <Droplets size={26} />
           </span>
-        </h1>
-        <div className="header-bar" />
-        <p>
-          Monitoramento hídrico <span>inteligente</span> e em tempo real.
-        </p>
+          <div>
+            <h1>
+              HYDRO<span className="header-accent">MONITOR</span>
+            </h1>
+            <p>Monitoramento hídrico em tempo real</p>
+          </div>
+        </div>
+
+        <div className="chips">
+          <span className={`chip ${mqttConectado ? "chip-ok" : "chip-bad"}`}>
+            {mqttConectado ? <Wifi size={14} /> : <WifiOff size={14} />}
+            MQTT {mqttConectado ? "conectado" : "desconectado"}
+          </span>
+          <span className={`chip ${servidorAtivo ? "chip-ok" : "chip-bad"}`}>
+            {servidorAtivo ? <Database size={14} /> : <ServerOff size={14} />}
+            Banco {servidorAtivo ? "ativo" : "fora do ar"}
+          </span>
+          <span className="chip">
+            <Clock size={14} />
+            <b>{ultimaHora}</b>
+          </span>
+        </div>
       </header>
 
-      <div className="grid">
-        {/* Card 1: Nível em Tempo Real e Reservatório */}
-        <div className="card">
-          <h2>Nível do Reservatório</h2>
-
+      <main className="bento">
+        {/* Reservatório: peça central da tela */}
+        <section className="card hero">
           <div className={bannerClasse}>
             <BannerIcon size={17} className="icon-fixed" />
             <span>{bannerTexto}</span>
@@ -388,167 +403,86 @@ export default function Dashboard({ usuario, onLogout }) {
             <span>{nivelTexto}</span>
           </div>
 
-          <div className="metrics-grid">
-            <div className="metric-box">
-              <span>Distância</span>
-              <strong>{telemetria ? `${telemetria.distancia_cm} cm` : "-- cm"}</strong>
-            </div>
-            <div className="metric-box">
-              <span>Luminosidade (LDR)</span>
-              <strong>{telemetria ? telemetria.luz : "--"}</strong>
-            </div>
-            <div className="metric-box">
-              <span>Status do Alarme</span>
-              <strong
-                className="metric-inline"
-                style={{
-                  color: !telemetria
-                    ? "var(--text-primary)"
-                    : telemetria.alarme_silenciado
-                    ? "var(--warn-text)"
-                    : "var(--accent-primary)",
-                }}
-              >
-                {!telemetria ? (
-                  "--"
-                ) : telemetria.alarme_silenciado ? (
-                  <>
-                    <BellOff size={16} /> Silenciado
-                  </>
-                ) : (
-                  <>
-                    <Bell size={16} /> Ativo
-                  </>
-                )}
-              </strong>
-            </div>
-            <div className="metric-box">
-              <span>Modo Manual</span>
-              <strong>
-                {telemetria ? (telemetria.modo_manual ? "SIM" : "NÃO") : "--"}
-              </strong>
-            </div>
-            <div className="metric-box metric-box-full">
-              <span>Ângulo do Registro (Válvula)</span>
-              <strong>{telemetria ? `${telemetria.servo_angulo}°` : "--°"}</strong>
-            </div>
-          </div>
-
           <div className="btn-group">
             <button className="btn btn-mute" onClick={() => enviarComando("MUTE")}>
               <BellOff size={17} />
-              <span>Silenciar Alarme</span>
+              <span>Silenciar alarme</span>
             </button>
             <button className="btn btn-servo" onClick={() => enviarComando("SERVO")}>
               <Settings size={17} />
               <span>Válvula</span>
             </button>
           </div>
-        </div>
+        </section>
 
-        {/* Card 2: Gráfico de Histórico */}
-        <div className="card">
-          <h2>Histórico da Distância (cm)</h2>
+        {/* Leituras ao vivo */}
+        <section className="kpis">
+          <div className="card kpi">
+            <Ruler size={18} className="kpi-icon" />
+            <span>Distância</span>
+            <strong>{telemetria ? `${telemetria.distancia_cm} cm` : "-- cm"}</strong>
+          </div>
+          <div className="card kpi">
+            <Sun size={18} className="kpi-icon" />
+            <span>Luminosidade</span>
+            <strong>{telemetria ? telemetria.luz : "--"}</strong>
+          </div>
+          <div className={`card kpi ${telemetria?.alarme_silenciado ? "kpi-alert" : ""}`}>
+            {telemetria?.alarme_silenciado ? (
+              <BellOff size={18} className="kpi-icon" />
+            ) : (
+              <Bell size={18} className="kpi-icon" />
+            )}
+            <span>Alarme</span>
+            <strong>
+              {!telemetria ? "--" : telemetria.alarme_silenciado ? "Silenciado" : "Ativo"}
+            </strong>
+          </div>
+          <div className="card kpi">
+            <Hand size={18} className="kpi-icon" />
+            <span>Modo manual</span>
+            <strong>{telemetria ? (telemetria.modo_manual ? "Sim" : "Não") : "--"}</strong>
+          </div>
+          <div className="card kpi kpi-valve">
+            <Gauge size={18} className="kpi-icon" />
+            <span>Ângulo da válvula</span>
+            <strong>{telemetria ? `${telemetria.servo_angulo}°` : "--°"}</strong>
+          </div>
+        </section>
+
+        {/* Gráfico */}
+        <section className="card chart-card">
+          <h2>Histórico da distância</h2>
           <div className="chart-container">
             <canvas ref={canvasRef} />
           </div>
-        </div>
+        </section>
 
-        {/* Card 3: Diagnóstico do Sistema */}
-        <div className="card">
-          <h2>Diagnóstico do Sistema</h2>
-          <ul className="status-list">
-            <li className="status-item">
-              <span>Conexão MQTT:</span>
-              <span className={`status-pill ${mqttConectado ? "pill-green" : "pill-red"}`}>
-                {mqttConectado ? (
-                  <>
-                    <Wifi size={14} /> Conectado
-                  </>
-                ) : (
-                  <>
-                    <WifiOff size={14} /> Desconectado
-                  </>
-                )}
-              </span>
-            </li>
-            <li className="status-item">
-              <span>Servidor & Banco:</span>
-              <span className={`status-pill ${servidorAtivo ? "pill-green" : "pill-red"}`}>
-                {servidorAtivo ? (
-                  <>
-                    <Database size={14} /> Ativo (dados.db)
-                  </>
-                ) : (
-                  <>
-                    <ServerOff size={14} /> Desativado
-                  </>
-                )}
-              </span>
-            </li>
-            <li className="status-item">
-              <span>Última Atualização:</span>
-              <strong className="status-hora">{ultimaHora}</strong>
-            </li>
-            <li className="status-item">
-              <span>Registros Exibidos:</span>
-              <strong>{historico.length} / 100</strong>
-            </li>
-            <li className="status-item">
-              <span>Capacidade Estimada:</span>
-              <strong>{telemetria ? `${percent} %` : "0 %"}</strong>
-            </li>
+        {/* Parâmetros de operação */}
+        <section className="card ops-card">
+          <h2>Como o sistema opera</h2>
+          <ul className="ops-list">
+            <li><Clock size={15} className="icon-fixed" /><span>Gravação no banco</span><b>2 s</b></li>
+            <li><RefreshCw size={15} className="icon-fixed" /><span>Atualização da tela</span><b>2 s</b></li>
+            <li><Ruler size={15} className="icon-fixed" /><span>Leitura serial</span><b>500 ms</b></li>
+            <li><Sun size={15} className="icon-fixed" /><span>Tampa aberta acima de</span><b>LDR 200</b></li>
+            <li><BarChart3 size={15} className="icon-fixed" /><span>Capacidade estimada</span><b>{telemetria ? `${percent}%` : "0%"}</b></li>
           </ul>
+          <p className="ops-rule">
+            <ShieldCheck size={16} className="icon-fixed" />
+            <span>
+              Em nível crítico ou cheio, o servo ajusta a válvula sozinho e o alarme dispara.
+            </span>
+          </p>
+        </section>
 
-          <div className="diagnostico-box">
-            <strong className="diagnostico-titulo">
-              <BarChart3 size={16} className="icon-fixed" />
-              <span>Parâmetros da Operação:</span>
-            </strong>
-            <div className="diagnostico-grid">
-              <div>
-                <Clock size={14} className="icon-fixed" />
-                <span>
-                  <strong>Gravação BD:</strong> a cada 2s
-                </span>
-              </div>
-              <div>
-                <RefreshCw size={14} className="icon-fixed" />
-                <span>
-                  <strong>Auto-Refresh:</strong> 2s
-                </span>
-              </div>
-              <div>
-                <Ruler size={14} className="icon-fixed" />
-                <span>
-                  <strong>Leitura Serial:</strong> 500ms
-                </span>
-              </div>
-              <div>
-                <Sun size={14} className="icon-fixed" />
-                <span>
-                  <strong>Limiar Luz:</strong> LDR &gt; 200
-                </span>
-              </div>
-            </div>
-            <hr className="diagnostico-divider" />
-            <div className="diagnostico-regra">
-              <ShieldCheck size={16} className="icon-fixed" />
-              <span>
-                <strong>Regra de Segurança:</strong> Ao detectar nível crítico/cheio, o
-                servo ajusta a válvula automaticamente e dispara o alarme.
-              </span>
-            </div>
-          </div>
-        </div>
-
-        {/* Card 4: Tabela de Histórico */}
-        <div className="card card-full">
+        {/* Tabela */}
+        <section className="card table-card">
           <div className="card-table-header">
-            <h2>Registros do Banco de Dados (SQLite - Últimos 100)</h2>
+            <h2>Últimos registros ({historico.length} de 100)</h2>
             <button className="btn-refresh" onClick={carregarHistorico}>
               <RefreshCw size={15} />
-              <span>Atualizar Tabela</span>
+              <span>Atualizar</span>
             </button>
           </div>
           <div className="table-wrapper">
@@ -556,10 +490,10 @@ export default function Dashboard({ usuario, onLogout }) {
               <thead>
                 <tr>
                   <th>Data/Hora</th>
-                  <th>Distância (cm)</th>
-                  <th>Luminosidade</th>
+                  <th>Distância</th>
+                  <th>Luz</th>
                   <th>Nível</th>
-                  <th>Ângulo Válvula</th>
+                  <th>Válvula</th>
                 </tr>
               </thead>
               <tbody>
@@ -581,8 +515,8 @@ export default function Dashboard({ usuario, onLogout }) {
               </tbody>
             </table>
           </div>
-        </div>
-      </div>
+        </section>
+      </main>
     </div>
   );
 }
