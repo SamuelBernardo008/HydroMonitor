@@ -32,9 +32,9 @@ import "./Dashboard.css";
 import { ThemeMenu } from "../components/ThemeMenu";
 import MapaSaoPaulo3D from "../components/MapaSaoPaulo3D";
 
-const API_URL = import.meta.env.VITE_API_URL || "http://192.168.137.71:5000";
-const RASPBERRY_IP = import.meta.env.VITE_MQTT_HOST || "192.168.137.71";
-const PORTA_WEBSOCKETS = Number(import.meta.env.VITE_MQTT_PORT) || 9001;
+const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5000";
+const MQTT_HOST = import.meta.env.VITE_MQTT_HOST || "test.mosquitto.org";
+const PORTA_WEBSOCKETS = Number(import.meta.env.VITE_MQTT_PORT) || 8081;
 
 const CHART_PALETTES = {
   dark: {
@@ -179,14 +179,15 @@ export default function Dashboard({ usuario, onLogout }) {
     }
   }, [theme]);
 
-  // --- CONEXÃO MQTT (WebSockets) ---
+  // --- CONEXÃO MQTT (WebSockets com suporte a SSL na porta 8081) ---
   useEffect(() => {
     if (!window.Paho?.MQTT) return;
 
     const clientId = "web_" + Math.floor(Math.random() * 10000);
     const client = new window.Paho.MQTT.Client(
-      RASPBERRY_IP,
+      MQTT_HOST,
       Number(PORTA_WEBSOCKETS),
+      "",
       clientId
     );
     mqttClientRef.current = client;
@@ -206,13 +207,16 @@ export default function Dashboard({ usuario, onLogout }) {
     };
 
     try {
+      const usarSSL = Number(PORTA_WEBSOCKETS) === 8081 || Number(PORTA_WEBSOCKETS) === 8084;
       client.connect({
+        useSSL: usarSSL,
         onSuccess: () => {
           console.log("MQTT Conectado!");
           setMqttConectado(true);
           client.subscribe("projeto/estacao/dados");
         },
-        onFailure: () => {
+        onFailure: (err) => {
+          console.warn("Falha ao conectar MQTT:", err);
           setMqttConectado(false);
         },
       });
@@ -268,18 +272,22 @@ export default function Dashboard({ usuario, onLogout }) {
 
   useEffect(() => {
     carregarHistorico();
-    const timer = setInterval(carregarHistorico, 10000);
+    const timer = setInterval(carregarHistorico, 2000);
     return () => clearInterval(timer);
   }, [carregarHistorico]);
 
-  // --- ENVIO DE COMANDOS (MQTT com fallback para HTTP API) ---
+  // --- ENVIO DE COMANDOS ("MUTE" ou "SERVO" via MQTT com fallback para API Flask) ---
   async function enviarComando(cmd) {
     const client = mqttClientRef.current;
     if (client && mqttConectado) {
-      const msg = new window.Paho.MQTT.Message(cmd);
-      msg.destinationName = "projeto/estacao/comandos";
-      client.send(msg);
-      return;
+      try {
+        const msg = new window.Paho.MQTT.Message(cmd);
+        msg.destinationName = "projeto/estacao/comandos";
+        client.send(msg);
+        return;
+      } catch (err) {
+        console.warn("Falha no envio direto via MQTT, usando fallback HTTP:", err);
+      }
     }
 
     try {
