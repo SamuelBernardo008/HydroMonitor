@@ -5,15 +5,15 @@
 // ==========================================
 // 1. CONFIGURAÇÕES DE REDE E BROKER MQTT
 // ==========================================
-const char* ssid = "Mokxi-Lab";
-const char* password = "breadboard";
+const char* ssid = "S1261091 6259";
+const char* password = "0+34Uo64";
 
 const char* mqtt_server = "test.mosquitto.org";
 const int mqtt_port = 1883;
 
-// Tópicos exclusivos do projeto (Altere o prefixo se desejar)
-const char* topico_telemetria = "tcc_reservatorio_mokxi/tanque1/telemetria";
-const char* topico_comandos   = "tcc_reservatorio_mokxi/tanque1/comandos";
+// Tópicos exclusivos do projeto
+const char* topico_telemetria = "projeto/estacao/dados";
+const char* topico_comandos   = "projeto/estacao/comandos";
 
 WiFiClient espClient;
 PubSubClient client(espClient);
@@ -43,17 +43,23 @@ unsigned long ultimoEnvioDados = 0;
 // 3. FUNÇÕES AUXILIARES (WI-FI E MQTT)
 // ==========================================
 
-// Função executada automaticamente sempre que o Python/Interface mandar um comando via MQTT
+// Função executada automaticamente sempre que o Python/Interface mandar "MUTE" ou "SERVO" via MQTT
 void callbackMQTT(char* topic, byte* payload, unsigned int length) {
   if (length == 0) return;
-  char comando = (char)payload[0]; // Lê o primeiro caractere ('M' ou 'S')
+
+  String comando = "";
+  for (unsigned int i = 0; i < length; i++) {
+    comando += (char)payload[i];
+  }
+  comando.trim();
+  comando.toUpperCase();
 
   Serial.print("Comando MQTT recebido: ");
   Serial.println(comando);
 
-  if (comando == 'M') {
+  if (comando == "MUTE") {
     alarmeSilenciado = true;
-  } else if (comando == 'S') {
+  } else if (comando == "SERVO") {
     if (!controleManualAtivo) {
       controleManualAtivo = true;
       posicaoServoManual = true;

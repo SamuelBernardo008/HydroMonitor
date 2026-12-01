@@ -4,6 +4,8 @@ import random
 import secrets
 import smtplib
 import sqlite3
+import threading
+import time
 from datetime import datetime, timedelta
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
@@ -36,8 +38,8 @@ SMTP_PASSWORD = os.environ.get("SMTP_PASSWORD", "")
 # ==========================================
 MQTT_BROKER = "test.mosquitto.org"
 MQTT_PORT = 1883
-TOPICO_TELEMETRIA = "tcc_reservatorio_mokxi/tanque1/telemetria"
-TOPICO_COMANDOS = "tcc_reservatorio_mokxi/tanque1/comandos"
+TOPICO_TELEMETRIA = "projeto/estacao/dados"
+TOPICO_COMANDOS = "projeto/estacao/comandos"
 
 app = Flask(__name__)
 app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY", "hydrosaver-chave-secreta-2026")
@@ -120,6 +122,9 @@ def salvar_leitura_no_banco(dados):
 # ==========================================
 # CLIENTE MQTT EM SEGUNDO PLANO
 # ==========================================
+mqtt_client_global = None
+
+
 def on_connect(client, userdata, flags, reason_code, properties=None):
     print(f"[MQTT] Conectado ao broker {MQTT_BROKER} (código: {reason_code})")
     client.subscribe(TOPICO_TELEMETRIA)
@@ -134,19 +139,25 @@ def on_message(client, userdata, msg):
         print(f"[MQTT] Erro ao processar telemetria: {e}")
 
 
-mqtt_client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
-mqtt_client.on_connect = on_connect
-mqtt_client.on_message = on_message
+def loop_mqtt_worker():
+    global mqtt_client_global
+    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
+    client.on_connect = on_connect
+    client.on_message = on_message
+    client.reconnect_delay_set(min_delay=1, max_delay=15)
+    mqtt_client_global = client
+    try:
+        client.connect(MQTT_BROKER, MQTT_PORT, 60)
+        client.loop_forever()
+    except Exception as e:
+        print(f"[MQTT] Erro na thread de conexão MQTT: {e}")
 
 
 def iniciar_mqtt():
     # Evita conectar duas vezes quando o reloader do Flask (debug=True) reinicia o processo
     if os.environ.get("WERKZEUG_RUN_MAIN") == "true" or not app.debug:
-        try:
-            mqtt_client.connect(MQTT_BROKER, MQTT_PORT, 60)
-            mqtt_client.loop_start()
-        except Exception as e:
-            print(f"[MQTT] Falha na conexão inicial com o broker: {e}")
+        thread = threading.Thread(target=loop_mqtt_worker, daemon=True)
+        thread.start()
 
 
 def autenticar_ou_criar_usuario_social(nome, email):
@@ -495,31 +506,8 @@ def auth_github():
 
 
 # ==========================================
-# ROTAS DE TELEMETRIA, HISTÓRICO E COMANDOS
+# ROTAS DE HISTÓRICO E COMANDOS
 # ==========================================
-
-@app.route("/api/telemetria", methods=["POST"])
-def receber_telemetria():
-    dados = request.get_json() or {}
-    salvar_leitura_no_banco(dados)
-
-    conn = sqlite3.connect(DB_FILE)
-    cursor = conn.cursor()
-    pendentes = cursor.execute(
-        "SELECT id, comando FROM comandos WHERE executado = 0 ORDER BY id ASC"
-    ).fetchall()
-    lista_comandos = [row[1] for row in pendentes]
-
-    if pendentes:
-        ids = [row[0] for row in pendentes]
-        placeholders = ",".join("?" for _ in ids)
-        cursor.execute(f"UPDATE comandos SET executado = 1 WHERE id IN ({placeholders})", ids)
-
-    conn.commit()
-    conn.close()
-
-    return jsonify({"status": "ok", "comandos": lista_comandos})
-
 
 @app.route("/api/historico", methods=["GET"])
 def get_historico():
@@ -556,9 +544,13 @@ def enviar_comando():
     if comando not in {"MUTE", "SERVO"}:
         return jsonify({"erro": "Comando inválido"}), 400
 
-    # Traduz para a letra que o ESP32 espera ('M' ou 'S') e publica direto no Mosquitto
-    letra_comando = "M" if comando == "MUTE" else "S"
-    mqtt_client.publish(TOPICO_COMANDOS, letra_comando)
+    # Reutiliza a conexão MQTT já ativa em segundo plano (sem abrir/fechar sockets)
+    if mqtt_client_global is None or not mqtt_client_global.is_connected():
+        return jsonify({"erro": "Cliente MQTT do servidor ainda está conectando ao broker."}), 503
+
+    info = mqtt_client_global.publish(TOPICO_COMANDOS, payload=comando, qos=1)
+    if info.rc != mqtt.MQTT_ERR_SUCCESS:
+        return jsonify({"erro": f"Falha ao publicar comando MQTT (rc={info.rc})"}), 502
 
     conn = sqlite3.connect(DB_FILE)
     cursor = conn.cursor()
