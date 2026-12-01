@@ -1,10 +1,30 @@
-#include <Servo.h>
+#include <WiFi.h>
+#include <PubSubClient.h>
+#include <ESP32Servo.h>
 
-// Pinos
-const int TRIG = 12, ECHO = 11;
-const int LED_R = 6, LED_G = 5, LED_B = 3, LED_BRANCO = 9;
-const int SERVO_PIN = 7, BUZZER_PIN = 4;
-const int BTN_MUTE = 2, BTN_SERVO = 8, LDR_PIN = A0;
+// ==========================================
+// 1. CONFIGURAÇÕES DE REDE E BROKER MQTT
+// ==========================================
+const char* ssid = "Mokxi-Lab";
+const char* password = "breadboard";
+
+const char* mqtt_server = "test.mosquitto.org";
+const int mqtt_port = 1883;
+
+// Tópicos exclusivos do projeto (Altere o prefixo se desejar)
+const char* topico_telemetria = "tcc_reservatorio_mokxi/tanque1/telemetria";
+const char* topico_comandos   = "tcc_reservatorio_mokxi/tanque1/comandos";
+
+WiFiClient espClient;
+PubSubClient client(espClient);
+
+// ==========================================
+// 2. DEFINIÇÃO DOS PINOS E VARIÁVEIS
+// ==========================================
+const int TRIG = 12, ECHO = 13;
+const int LED_R = 14, LED_G = 18, LED_Y = 19, LED_BRANCO = 5;
+const int SERVO_PIN = 21, BUZZER_PIN = 4;
+const int BTN_MUTE = 23, BTN_SERVO = 22, LDR_PIN = 35;
 
 Servo meuServo;
 
@@ -12,33 +32,113 @@ Servo meuServo;
 bool alarmeSilenciado = false;
 bool controleManualAtivo = false;
 bool posicaoServoManual = false;
-bool btnMuteAnt = LOW, btnServoAnt = LOW;
+bool btnMuteAnt = HIGH, btnServoAnt = HIGH;
 int nivelAnterior = -1;
 int anguloServoAnterior = -1;
 
-const int LIMIAR_LUZ = 150;
-unsigned long ultimoEnvioSerial = 0;
+const int LIMIAR_LUZ = 200; // Lembre-se: no ESP32 vai até 4095! Ajuste se necessário.
+unsigned long ultimoEnvioDados = 0;
 
+// ==========================================
+// 3. FUNÇÕES AUXILIARES (WI-FI E MQTT)
+// ==========================================
+
+// Função executada automaticamente sempre que o Python/Interface mandar um comando via MQTT
+void callbackMQTT(char* topic, byte* payload, unsigned int length) {
+  if (length == 0) return;
+  char comando = (char)payload[0]; // Lê o primeiro caractere ('M' ou 'S')
+
+  Serial.print("Comando MQTT recebido: ");
+  Serial.println(comando);
+
+  if (comando == 'M') {
+    alarmeSilenciado = true;
+  } else if (comando == 'S') {
+    if (!controleManualAtivo) {
+      controleManualAtivo = true;
+      posicaoServoManual = true;
+    } else {
+      posicaoServoManual = !posicaoServoManual;
+    }
+  }
+}
+
+void conectarWiFi() {
+  delay(10);
+  Serial.print("Conectando ao Wi-Fi: ");
+  Serial.println(ssid);
+
+  WiFi.mode(WIFI_STA);
+  WiFi.begin(ssid, password);
+
+  while (WiFi.status() != WL_CONNECTED) {
+    delay(500);
+    Serial.print(".");
+  }
+
+  Serial.println("\nWi-Fi conectado!");
+  Serial.print("IP: ");
+  Serial.println(WiFi.localIP());
+}
+
+void reconectarMQTT() {
+  // Tenta reconectar até conseguir
+  while (!client.connected()) {
+    Serial.print("Conectando ao Broker Mosquitto...");
+    // Cria um ID aleatório para evitar conflito com outros alunos no broker público
+    String clientId = "ESP32-TCC-" + String(random(0xffff), HEX);
+
+    if (client.connect(clientId.c_str())) {
+      Serial.println(" Conectado!");
+      // Se inscreve no tópico de comandos para ouvir a interface
+      client.subscribe(topico_comandos);
+    } else {
+      Serial.print(" Falhou (rc=");
+      Serial.print(client.state());
+      Serial.println("). Tentando novamente em 3 segundos...");
+      delay(3000);
+    }
+  }
+}
+
+// ==========================================
+// 4. SETUP
+// ==========================================
 void setup() {
   pinMode(TRIG, OUTPUT);
   pinMode(ECHO, INPUT);
   pinMode(LED_R, OUTPUT);
   pinMode(LED_G, OUTPUT);
-  pinMode(LED_B, OUTPUT);
+  pinMode(LED_Y, OUTPUT);
   pinMode(LED_BRANCO, OUTPUT);
   pinMode(BUZZER_PIN, OUTPUT);
-  pinMode(BTN_MUTE, INPUT);
-  pinMode(BTN_SERVO, INPUT);
+  digitalWrite(BUZZER_PIN, LOW);
+
+  pinMode(BTN_MUTE, INPUT_PULLUP);
+  pinMode(BTN_SERVO, INPUT_PULLUP);
 
   meuServo.attach(SERVO_PIN);
   meuServo.write(90);
   anguloServoAnterior = 90;
 
-  Serial.begin(9600);
+  Serial.begin(115200); // 115200 é o padrão mais estável para mensagens Wi-Fi/MQTT no ESP32
+
+  conectarWiFi();
+  client.setServer(mqtt_server, mqtt_port);
+  client.setCallback(callbackMQTT);
 }
 
+// ==========================================
+// 5. LOOP PRINCIPAL
+// ==========================================
 void loop() {
-  // 0. Leitura de Comandos Vindos do Raspberry Pi (Python)
+  // Garante que o MQTT continue conectado e ouça mensagens
+  if (!client.connected()) {
+    reconectarMQTT();
+  }
+  client.loop();
+
+  // 0. Leitura de Comandos da Serial (mantido como backup local)
   if (Serial.available() > 0) {
     char comando = Serial.read();
     if (comando == 'M') {
@@ -46,7 +146,7 @@ void loop() {
     } else if (comando == 'S') {
       if (!controleManualAtivo) {
         controleManualAtivo = true;
-        posicaoServoManual = true; // Força nova posição no primeiro clique remoto
+        posicaoServoManual = true;
       } else {
         posicaoServoManual = !posicaoServoManual;
       }
@@ -59,37 +159,50 @@ void loop() {
 
   // 2. Leitura do Botão Mute Físico
   bool btnMuteAtual = digitalRead(BTN_MUTE);
-  if (btnMuteAnt == LOW && btnMuteAtual == HIGH) {
+  if (btnMuteAnt == HIGH && btnMuteAtual == LOW) {
     alarmeSilenciado = true;
     delay(50);
   }
   btnMuteAnt = btnMuteAtual;
 
-  // 3. Leitura de Distância (Ultrassônico com timeout de 30ms para não travar)
-  digitalWrite(TRIG, LOW);
-  delayMicroseconds(2);
-  digitalWrite(TRIG, HIGH);
-  delayMicroseconds(10);
-  digitalWrite(TRIG, LOW);
+  // 3. Leitura do Sensor Ultrassônico
+  float somaDist = 0;
+  int leiturasValidas = 0;
+  for (int i = 0; i < 3; i++) {
+    digitalWrite(TRIG, LOW);
+    delayMicroseconds(2);
+    digitalWrite(TRIG, HIGH);
+    delayMicroseconds(10);
+    digitalWrite(TRIG, LOW);
 
-  long duracao = pulseIn(ECHO, HIGH, 30000);
-  float dist = (duracao > 0) ? (duracao * 0.0343) / 2.0 : 0.0;
+    long duracao = pulseIn(ECHO, HIGH, 25000);
+    float d = (duracao > 0) ? (duracao * 0.0343) / 2.0 : 0.0;
+    if (d > 0 && d < 400) {
+      somaDist += d;
+      leiturasValidas++;
+    }
+    delay(10);
+  }
 
-  // Determina o Nível de Água (1: Verde, 2: Amarelo, 3: Vermelho)
+  float dist = (leiturasValidas > 0) ? (somaDist / leiturasValidas) : 0.0;
+
+  // Determina o Nível de Água
   int nivelAtual = 0;
   if (dist > 0 && dist <= 10) nivelAtual = 1;
   else if (dist > 10 && dist <= 20) nivelAtual = 2;
   else if (dist > 20 && dist <= 30) nivelAtual = 3;
 
-  // Reseta para automático se o nível mudar
-  if (nivelAtual != nivelAnterior) {
+  if (nivelAtual != nivelAnterior && nivelAtual != 0) {
     controleManualAtivo = false;
+    if (nivelAtual != 3) {
+      alarmeSilenciado = false;
+    }
     nivelAnterior = nivelAtual;
   }
 
   // 4. Leitura do Botão Servo Físico
   bool btnServoAtual = digitalRead(BTN_SERVO);
-  if (btnServoAnt == LOW && btnServoAtual == HIGH) {
+  if (btnServoAnt == HIGH && btnServoAtual == LOW) {
     if (!controleManualAtivo) {
       controleManualAtivo = true;
       posicaoServoManual = (nivelAtual == 3);
@@ -100,67 +213,64 @@ void loop() {
   }
   btnServoAnt = btnServoAtual;
 
-  // 5. LED RGB e Buzzer Alarme
+  // 5. LEDs e Controle do Alarme Sonoro
   if (nivelAtual == 1) {
-    definirCorRGB(0, 255, 0);   // Verde
-    noTone(BUZZER_PIN);
-    alarmeSilenciado = false;
+    digitalWrite(LED_G, HIGH);
+    digitalWrite(LED_Y, LOW);
+    digitalWrite(LED_R, LOW);
+    digitalWrite(BUZZER_PIN, LOW);
   }
   else if (nivelAtual == 2) {
-    definirCorRGB(255, 255, 0); // Amarelo
-    noTone(BUZZER_PIN);
-    alarmeSilenciado = false;
+    digitalWrite(LED_G, LOW);
+    digitalWrite(LED_Y, HIGH);
+    digitalWrite(LED_R, LOW);
+    digitalWrite(BUZZER_PIN, LOW);
   }
   else if (nivelAtual == 3) {
-    definirCorRGB(255, 0, 0);   // Vermelho
-    if (!alarmeSilenciado) tone(BUZZER_PIN, 1000);
-    else noTone(BUZZER_PIN);
+    digitalWrite(LED_G, LOW);
+    digitalWrite(LED_Y, LOW);
+    digitalWrite(LED_R, HIGH);
+    digitalWrite(BUZZER_PIN, !alarmeSilenciado ? HIGH : LOW);
   }
   else {
-    definirCorRGB(0, 0, 0);     // Fora de alcance
-    noTone(BUZZER_PIN);
-    alarmeSilenciado = false;
+    digitalWrite(LED_G, LOW);
+    digitalWrite(LED_Y, LOW);
+    digitalWrite(LED_R, LOW);
+    digitalWrite(BUZZER_PIN, LOW);
   }
 
-  // 6. Controle e Bip do Servo
+  // 6. Posição da Válvula (Servo Motor)
   int anguloAlvo = controleManualAtivo ? (posicaoServoManual ? 0 : 90) : (nivelAtual == 3 ? 90 : 0);
 
   if (anguloAlvo != anguloServoAnterior) {
     meuServo.write(anguloAlvo);
-    tone(BUZZER_PIN, 1800);
-    delay(80);
 
+    digitalWrite(BUZZER_PIN, HIGH);
+    delay(80);
     if (nivelAtual != 3 || alarmeSilenciado) {
-      noTone(BUZZER_PIN);
+      digitalWrite(BUZZER_PIN, LOW);
     }
     anguloServoAnterior = anguloAlvo;
   }
 
-  // 7. Envio dos Dados JSON via Serial (a cada 500ms)
-  if (millis() - ultimoEnvioSerial >= 500) {
-    ultimoEnvioSerial = millis();
+  // 7. Montagem e Envio do JSON (via Serial e via MQTT a cada 1 segundo)
+  if (millis() - ultimoEnvioDados >= 1000) {
+    ultimoEnvioDados = millis();
 
-    Serial.print("{\"distancia_cm\":");
-    Serial.print(dist, 1);
-    Serial.print(",\"luz\":");
-    Serial.print(leituraLDR);
-    Serial.print(",\"nivel\":");
-    Serial.print(nivelAtual);
-    Serial.print(",\"alarme_silenciado\":");
-    Serial.print(alarmeSilenciado ? "true" : "false");
-    Serial.print(",\"modo_manual\":");
-    Serial.print(controleManualAtivo ? "true" : "false");
-    Serial.print(",\"servo_angulo\":");
-    Serial.print(anguloAlvo);
-    Serial.println("}");
+    // Monta exatamente a mesma string JSON que o seu app.py já espera
+    String jsonPayload = "{\"distancia_cm\":" + String(dist, 1) +
+                         ",\"luz\":" + String(leituraLDR) +
+                         ",\"nivel\":" + String(nivelAtual) +
+                         ",\"alarme_silenciado\":" + String(alarmeSilenciado ? "true" : "false") +
+                         ",\"modo_manual\":" + String(controleManualAtivo ? "true" : "false") +
+                         ",\"servo_angulo\":" + String(anguloAlvo) + "}";
+
+    // Imprime no Monitor Serial do Mokxi para você acompanhar
+    Serial.println(jsonPayload);
+
+    // Publica na nuvem (Broker Mosquitto)
+    client.publish(topico_telemetria, jsonPayload.c_str());
   }
 
   delay(50);
 }
-
-void definirCorRGB(int r, int g, int b) {
-  analogWrite(LED_R, r);
-  analogWrite(LED_G, g);
-  analogWrite(LED_B, b);
-}
-

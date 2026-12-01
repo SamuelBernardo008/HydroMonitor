@@ -1,3 +1,4 @@
+import json
 import os
 import random
 import secrets
@@ -7,6 +8,7 @@ from datetime import datetime, timedelta
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 
+import paho.mqtt.client as mqtt
 import requests as http_requests
 from dotenv import load_dotenv
 from flask import Flask, jsonify, request
@@ -28,6 +30,14 @@ SMTP_SERVER = os.environ.get("SMTP_SERVER", "smtp.gmail.com")
 SMTP_PORT = int(os.environ.get("SMTP_PORT", 587))
 SMTP_EMAIL = os.environ.get("SMTP_EMAIL", "")
 SMTP_PASSWORD = os.environ.get("SMTP_PASSWORD", "")
+
+# ==========================================
+# CONFIGURAÇÕES MQTT (MOSQUITTO)
+# ==========================================
+MQTT_BROKER = "test.mosquitto.org"
+MQTT_PORT = 1883
+TOPICO_TELEMETRIA = "tcc_reservatorio_mokxi/tanque1/telemetria"
+TOPICO_COMANDOS = "tcc_reservatorio_mokxi/tanque1/comandos"
 
 app = Flask(__name__)
 app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY", "hydrosaver-chave-secreta-2026")
@@ -81,6 +91,62 @@ def init_db():
 
 
 init_db()
+
+
+def salvar_leitura_no_banco(dados):
+    """Salva o JSON recebido do ESP32 diretamente na tabela leituras do SQLite."""
+    agora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    conn = sqlite3.connect(DB_FILE)
+    cursor = conn.cursor()
+    cursor.execute(
+        """
+        INSERT INTO leituras (timestamp, distancia_cm, luz, nivel, alarme_silenciado, modo_manual, servo_angulo)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            agora,
+            dados.get("distancia_cm", 0),
+            dados.get("luz", 0),
+            dados.get("nivel", 0),
+            1 if dados.get("alarme_silenciado") else 0,
+            1 if dados.get("modo_manual") else 0,
+            dados.get("servo_angulo", 0),
+        ),
+    )
+    conn.commit()
+    conn.close()
+
+
+# ==========================================
+# CLIENTE MQTT EM SEGUNDO PLANO
+# ==========================================
+def on_connect(client, userdata, flags, reason_code, properties=None):
+    print(f"[MQTT] Conectado ao broker {MQTT_BROKER} (código: {reason_code})")
+    client.subscribe(TOPICO_TELEMETRIA)
+
+
+def on_message(client, userdata, msg):
+    try:
+        payload_str = msg.payload.decode("utf-8")
+        dados = json.loads(payload_str)
+        salvar_leitura_no_banco(dados)
+    except Exception as e:
+        print(f"[MQTT] Erro ao processar telemetria: {e}")
+
+
+mqtt_client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
+mqtt_client.on_connect = on_connect
+mqtt_client.on_message = on_message
+
+
+def iniciar_mqtt():
+    # Evita conectar duas vezes quando o reloader do Flask (debug=True) reinicia o processo
+    if os.environ.get("WERKZEUG_RUN_MAIN") == "true" or not app.debug:
+        try:
+            mqtt_client.connect(MQTT_BROKER, MQTT_PORT, 60)
+            mqtt_client.loop_start()
+        except Exception as e:
+            print(f"[MQTT] Falha na conexão inicial com o broker: {e}")
 
 
 def autenticar_ou_criar_usuario_social(nome, email):
@@ -435,26 +501,10 @@ def auth_github():
 @app.route("/api/telemetria", methods=["POST"])
 def receber_telemetria():
     dados = request.get_json() or {}
-    agora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    salvar_leitura_no_banco(dados)
 
     conn = sqlite3.connect(DB_FILE)
     cursor = conn.cursor()
-    cursor.execute(
-        """
-        INSERT INTO leituras (timestamp, distancia_cm, luz, nivel, alarme_silenciado, modo_manual, servo_angulo)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-        """,
-        (
-            agora,
-            dados.get("distancia_cm", 0),
-            dados.get("luz", 0),
-            dados.get("nivel", 0),
-            1 if dados.get("alarme_silenciado") else 0,
-            1 if dados.get("modo_manual") else 0,
-            dados.get("servo_angulo", 0),
-        ),
-    )
-
     pendentes = cursor.execute(
         "SELECT id, comando FROM comandos WHERE executado = 0 ORDER BY id ASC"
     ).fetchall()
@@ -506,9 +556,13 @@ def enviar_comando():
     if comando not in {"MUTE", "SERVO"}:
         return jsonify({"erro": "Comando inválido"}), 400
 
+    # Traduz para a letra que o ESP32 espera ('M' ou 'S') e publica direto no Mosquitto
+    letra_comando = "M" if comando == "MUTE" else "S"
+    mqtt_client.publish(TOPICO_COMANDOS, letra_comando)
+
     conn = sqlite3.connect(DB_FILE)
     cursor = conn.cursor()
-    cursor.execute("INSERT INTO comandos (comando) VALUES (?)", (comando,))
+    cursor.execute("INSERT INTO comandos (comando, executado) VALUES (?, 1)", (comando,))
     conn.commit()
     conn.close()
 
@@ -516,6 +570,7 @@ def enviar_comando():
 
 
 if __name__ == "__main__":
+    iniciar_mqtt()
     port = int(os.environ.get("FLASK_PORT", 5000))
     debug = os.environ.get("FLASK_DEBUG", "True").lower() == "true"
     app.run(host="0.0.0.0", port=port, debug=debug)
