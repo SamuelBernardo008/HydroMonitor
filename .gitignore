@@ -16,6 +16,22 @@ frontend/dist/
 .env
 .env.local
 
+# Testes e Caches (Pytest & Vitest)
+.pytest_cache/
+.coverage
+htmlcov/
+coverage/
+backend/test/
+backend/tests/
+**/__tests__/
+**/test_*.py
+**/*_test.py
+**/*.test.js
+**/*.test.jsx
+**/*.spec.js
+**/*.spec.jsx
+frontend/src/setupTests.js
+
 # Editores e Sistema
 .vscode/
 .DS_Store

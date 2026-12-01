@@ -139,7 +139,7 @@
 
 /* Cores originais do nome */
 .splash-title span {
-  background: linear-gradient(135deg, #ff2e93, #ff63af);
+  background-color: #00f5d4;
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
 }
