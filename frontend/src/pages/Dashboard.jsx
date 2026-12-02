@@ -12,10 +12,6 @@ import {
   Bell,
   BellOff,
   Settings,
-  Wifi,
-  WifiOff,
-  Database,
-  ServerOff,
   BarChart3,
   Clock,
   RefreshCw,
@@ -26,15 +22,24 @@ import {
   Gauge,
   Hand,
   MapPin,
+  Menu,
+  Radio,
+  LayoutDashboard,
 } from "lucide-react";
 import "../themes.css";
 import "./Dashboard.css";
 import { ThemeMenu } from "../components/ThemeMenu";
 import MapaSaoPaulo3D from "../components/MapaSaoPaulo3D";
+import { DeviceDrawer } from "../components/DeviceDrawer";
 
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5000";
 const MQTT_HOST = import.meta.env.VITE_MQTT_HOST || "test.mosquitto.org";
 const PORTA_WEBSOCKETS = Number(import.meta.env.VITE_MQTT_PORT) || 8081;
+
+const DISPOSITIVO_PADRAO = {
+  id: "projeto/estacao",
+  nome: "Estação Principal (Padrão)",
+};
 
 const CHART_PALETTES = {
   dark: {
@@ -71,7 +76,42 @@ const CHART_PALETTES = {
   },
 };
 
+function getTopicoDados(deviceId) {
+  return deviceId === "projeto/estacao"
+    ? "projeto/estacao/dados"
+    : `hydromonitor/${deviceId}/dados`;
+}
+
+function getTopicoComandos(deviceId) {
+  return deviceId === "projeto/estacao"
+    ? "projeto/estacao/comandos"
+    : `hydromonitor/${deviceId}/comandos`;
+}
+
 export default function Dashboard({ usuario, onLogout }) {
+  const storageKey = `hydromonitor_devices_${usuario?.id || usuario?.nome || "default"}`;
+
+  const [dispositivos, setDispositivos] = useState(() => {
+    try {
+      const salvos = JSON.parse(localStorage.getItem(storageKey));
+      if (Array.isArray(salvos) && salvos.length > 0) return salvos;
+    } catch {
+      // Ignora erro de parse
+    }
+    return [DISPOSITIVO_PADRAO];
+  });
+
+  const [dispositivoAtivo, setDispositivoAtivo] = useState(() => {
+    try {
+      const salvos = JSON.parse(localStorage.getItem(storageKey));
+      if (Array.isArray(salvos) && salvos.length > 0) return salvos[0];
+    } catch {
+      // Ignora erro de parse
+    }
+    return DISPOSITIVO_PADRAO;
+  });
+
+  const [drawerAberto, setDrawerAberto] = useState(false);
   const [telemetria, setTelemetria] = useState(null);
   const [historico, setHistorico] = useState([]);
   const [mqttConectado, setMqttConectado] = useState(false);
@@ -85,6 +125,11 @@ export default function Dashboard({ usuario, onLogout }) {
   const canvasRef = useRef(null);
   const chartRef = useRef(null);
   const mqttClientRef = useRef(null);
+  const topicoInscritoRef = useRef(null);
+
+  useEffect(() => {
+    localStorage.setItem(storageKey, JSON.stringify(dispositivos));
+  }, [dispositivos, storageKey]);
 
   const aplicarLeitura = useCallback((data) => {
     if (!data) return;
@@ -179,7 +224,7 @@ export default function Dashboard({ usuario, onLogout }) {
     }
   }, [theme]);
 
-  // --- CONEXÃO MQTT (WebSockets com suporte a SSL na porta 8081) ---
+  // --- CONEXÃO MQTT ---
   useEffect(() => {
     if (!window.Paho?.MQTT) return;
 
@@ -194,6 +239,7 @@ export default function Dashboard({ usuario, onLogout }) {
 
     client.onConnectionLost = (response) => {
       console.log("Conexão MQTT perdida:", response);
+      topicoInscritoRef.current = null;
       setMqttConectado(false);
     };
 
@@ -211,9 +257,7 @@ export default function Dashboard({ usuario, onLogout }) {
       client.connect({
         useSSL: usarSSL,
         onSuccess: () => {
-          console.log("MQTT Conectado!");
           setMqttConectado(true);
-          client.subscribe("projeto/estacao/dados");
         },
         onFailure: (err) => {
           console.warn("Falha ao conectar MQTT:", err);
@@ -235,10 +279,46 @@ export default function Dashboard({ usuario, onLogout }) {
     };
   }, [aplicarLeitura]);
 
+  // --- INSCRIÇÃO DINÂMICA POR DISPOSITIVO (ESTILO BLUETOOTH) ---
+  useEffect(() => {
+    const client = mqttClientRef.current;
+    if (!client || !mqttConectado) return;
+
+    if (topicoInscritoRef.current) {
+      try {
+        client.unsubscribe(topicoInscritoRef.current);
+      } catch {
+        // Ignora se já desinscrito
+      }
+      topicoInscritoRef.current = null;
+    }
+
+    if (!dispositivoAtivo) return;
+
+    const novoTopico = getTopicoDados(dispositivoAtivo.id);
+    try {
+      client.subscribe(novoTopico);
+      topicoInscritoRef.current = novoTopico;
+    } catch (err) {
+      console.warn("Erro ao inscrever no tópico:", novoTopico, err);
+    }
+  }, [mqttConectado, dispositivoAtivo]);
+
   // --- BUSCA HISTÓRICO DO BANCO DE DADOS (API FLASK) ---
   const carregarHistorico = useCallback(async () => {
+    if (!dispositivoAtivo) {
+      setHistorico([]);
+      if (chartRef.current && chartRef.current.canvas) {
+        chartRef.current.data.labels = [];
+        chartRef.current.data.datasets[0].data = [];
+        chartRef.current.update();
+      }
+      return;
+    }
+
     try {
-      const res = await fetch(`${API_URL}/api/historico`);
+      const query = encodeURIComponent(dispositivoAtivo.id);
+      const res = await fetch(`${API_URL}/api/historico?device_id=${query}`);
       if (!res.ok) throw new Error("Servidor offline");
       const resposta = await res.json();
 
@@ -248,7 +328,11 @@ export default function Dashboard({ usuario, onLogout }) {
       setHistorico(lista);
 
       const atualApi = !Array.isArray(resposta) ? resposta.atual : lista[0];
-      if (atualApi) {
+      if (
+        atualApi &&
+        (dispositivoAtivo.id === "projeto/estacao" ||
+          atualApi.device_id === dispositivoAtivo.id)
+      ) {
         aplicarLeitura(atualApi);
       }
 
@@ -268,7 +352,7 @@ export default function Dashboard({ usuario, onLogout }) {
       console.error("Erro ao carregar histórico:", err);
       setServidorAtivo(false);
     }
-  }, [aplicarLeitura]);
+  }, [aplicarLeitura, dispositivoAtivo]);
 
   useEffect(() => {
     carregarHistorico();
@@ -276,13 +360,47 @@ export default function Dashboard({ usuario, onLogout }) {
     return () => clearInterval(timer);
   }, [carregarHistorico]);
 
+  // --- AÇÕES DA GAVETA DE DISPOSITIVOS ---
+  function handleConectarDispositivo(dev) {
+    setTelemetria(null);
+    setHistorico([]);
+    setDispositivoAtivo(dev);
+    setDrawerAberto(false);
+  }
+
+  function handleDesconectarDispositivo() {
+    setDispositivoAtivo(null);
+    setTelemetria(null);
+    setHistorico([]);
+  }
+
+  function handleAdicionarDispositivo(novoDev) {
+    setDispositivos((prev) => {
+      const existe = prev.some((d) => d.id === novoDev.id);
+      if (existe) {
+        return prev.map((d) => (d.id === novoDev.id ? novoDev : d));
+      }
+      return [...prev, novoDev];
+    });
+    handleConectarDispositivo(novoDev);
+  }
+
+  function handleRemoverDispositivo(id) {
+    setDispositivos((prev) => prev.filter((d) => d.id !== id));
+    if (dispositivoAtivo?.id === id) {
+      handleDesconectarDispositivo();
+    }
+  }
+
   // --- ENVIO DE COMANDOS ("MUTE" ou "SERVO" via MQTT com fallback para API Flask) ---
   async function enviarComando(cmd) {
+    if (!dispositivoAtivo) return;
+
     const client = mqttClientRef.current;
     if (client && mqttConectado) {
       try {
         const msg = new window.Paho.MQTT.Message(cmd);
-        msg.destinationName = "projeto/estacao/comandos";
+        msg.destinationName = getTopicoComandos(dispositivoAtivo.id);
         client.send(msg);
         return;
       } catch (err) {
@@ -294,36 +412,11 @@ export default function Dashboard({ usuario, onLogout }) {
       await fetch(`${API_URL}/api/comandos`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ comando: cmd }),
+        body: JSON.stringify({ comando: cmd, device_id: dispositivoAtivo.id }),
       });
     } catch (err) {
       console.error("Erro ao enviar comando:", err);
     }
-  }
-
-  // --- PÁGINA DEDICADA: MAPA 3D & API PÚBLICA DE SÃO PAULO ---
-  if (paginaAtual === "mapa-sp") {
-    return (
-      <div className="app-shell">
-        <div className="top-bar">
-          <ThemeMenu theme={theme} setTheme={setTheme} />
-          <div className="user-bar">
-            <span className="user-badge">
-              Usuário: <strong>{usuario?.nome || "Usuário"}</strong>
-            </span>
-            <button type="button" className="btn-logout" onClick={onLogout}>
-              <LogOut size={15} />
-              <span>Sair</span>
-            </button>
-          </div>
-        </div>
-
-        <MapaSaoPaulo3D
-          usuario={usuario}
-          onVoltar={() => setPaginaAtual("dashboard")}
-        />
-      </div>
-    );
   }
 
   // --- CÁLCULOS VISUAIS DO RESERVATÓRIO ---
@@ -376,191 +469,238 @@ export default function Dashboard({ usuario, onLogout }) {
 
   return (
     <div className="app-shell">
-      <div className="top-bar">
-        <ThemeMenu theme={theme} setTheme={setTheme} />
-        <div className="user-bar">
+      <DeviceDrawer
+        aberto={drawerAberto}
+        onFechar={() => setDrawerAberto(false)}
+        dispositivos={dispositivos}
+        dispositivoAtivo={dispositivoAtivo}
+        onConectar={handleConectarDispositivo}
+        onDesconectar={handleDesconectarDispositivo}
+        onAdicionar={handleAdicionarDispositivo}
+        onRemover={handleRemoverDispositivo}
+        mqttConectado={mqttConectado}
+        servidorAtivo={servidorAtivo}
+        ultimaHora={ultimaHora}
+      />
+
+      {/* HEADER ÚNICO COMPARTILHADO */}
+      <header className="main-header">
+        <div className="header-left">
           <button
             type="button"
-            className="btn-mapa-sp"
-            onClick={() => setPaginaAtual("mapa-sp")}
+            className="btn-drawer-trigger"
+            onClick={() => setDrawerAberto(true)}
+            aria-label="Abrir menu de dispositivos"
+            title="Dispositivos e status"
           >
-            <MapPin size={15} />
-            <span>Mapa SP & API Pública</span>
+            <Menu size={20} />
           </button>
+
+          <div className="brand">
+            <span className="brand-mark">
+              <Droplets size={22} />
+            </span>
+            <div>
+              <h1>
+                HYDRO<span className="header-accent">MONITOR</span>
+              </h1>
+              <p>Monitoramento hídrico em tempo real</p>
+            </div>
+          </div>
+        </div>
+
+        <div className="header-right">
           <span className="user-badge">
             Usuário: <strong>{usuario?.nome || "Usuário"}</strong>
           </span>
+
+          <ThemeMenu theme={theme} setTheme={setTheme} />
+
+          {paginaAtual === "dashboard" ? (
+            <button
+              type="button"
+              className="btn-mapa-sp"
+              onClick={() => setPaginaAtual("mapa-sp")}
+            >
+              <MapPin size={15} />
+              <span>Mapa SP & API Pública</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn-mapa-sp"
+              onClick={() => setPaginaAtual("dashboard")}
+            >
+              <LayoutDashboard size={15} />
+              <span>Painel Principal</span>
+            </button>
+          )}
+
           <button type="button" className="btn-logout" onClick={onLogout}>
             <LogOut size={15} />
             <span>Sair</span>
           </button>
         </div>
-      </div>
-
-      <header className="brand-bar">
-        <div className="brand">
-          <span className="brand-mark">
-            <Droplets size={26} />
-          </span>
-          <div>
-            <h1>
-              HYDRO<span className="header-accent">MONITOR</span>
-            </h1>
-            <p>Monitoramento hídrico em tempo real</p>
-          </div>
-        </div>
-
-        <div className="chips">
-          <span className={`chip ${mqttConectado ? "chip-ok" : "chip-bad"}`}>
-            {mqttConectado ? <Wifi size={14} /> : <WifiOff size={14} />}
-            MQTT {mqttConectado ? "conectado" : "desconectado"}
-          </span>
-          <span className={`chip ${servidorAtivo ? "chip-ok" : "chip-bad"}`}>
-            {servidorAtivo ? <Database size={14} /> : <ServerOff size={14} />}
-            Banco {servidorAtivo ? "ativo" : "fora do ar"}
-          </span>
-          <span className="chip">
-            <Clock size={14} />
-            <b>{ultimaHora}</b>
-          </span>
-        </div>
       </header>
 
-      <main className="bento">
-        {/* Reservatório: peça central da tela */}
-        <section className="card hero">
-          <div className={bannerClasse}>
-            <BannerIcon size={17} className="icon-fixed" />
-            <span>{bannerTexto}</span>
-          </div>
-
-          <div className="tank-wrapper">
-            <div className={`tank-lid ${telemetria && tampaAberta ? "open" : ""}`} />
-            <div className="tank-container">
-              <div className="tank-water" style={{ height: `${percent}%` }} />
-              <span className="tank-percent">{percent}%</span>
+      {paginaAtual === "mapa-sp" ? (
+        <div className="map-page-wrapper">
+          <MapaSaoPaulo3D
+            usuario={usuario}
+            onVoltar={() => setPaginaAtual("dashboard")}
+          />
+        </div>
+      ) : (
+        <main className="bento">
+          {/* Reservatório: peça central da tela */}
+          <section className="card hero">
+            <div className={bannerClasse}>
+              <BannerIcon size={17} className="icon-fixed" />
+              <span>{bannerTexto}</span>
             </div>
-          </div>
 
-          <div className={nivelClasse}>
-            <NivelIcon size={17} className="icon-fixed" />
-            <span>{nivelTexto}</span>
-          </div>
+            <div className="tank-wrapper">
+              <div className={`tank-lid ${telemetria && tampaAberta ? "open" : ""}`} />
+              <div className="tank-container">
+                <div className="tank-water" style={{ height: `${percent}%` }} />
+                <span className="tank-percent">{percent}%</span>
+              </div>
+            </div>
 
-          <div className="btn-group">
-            <button className="btn btn-mute" onClick={() => enviarComando("MUTE")}>
-              <BellOff size={17} />
-              <span>Silenciar alarme</span>
-            </button>
-            <button className="btn btn-servo" onClick={() => enviarComando("SERVO")}>
-              <Settings size={17} />
-              <span>Válvula</span>
-            </button>
-          </div>
-        </section>
+            <div className={nivelClasse}>
+              <NivelIcon size={17} className="icon-fixed" />
+              <span>{nivelTexto}</span>
+            </div>
 
-        {/* Leituras ao vivo */}
-        <section className="kpis">
-          <div className="card kpi">
-            <Ruler size={18} className="kpi-icon" />
-            <span>Distância</span>
-            <strong>{telemetria ? `${telemetria.distancia_cm} cm` : "-- cm"}</strong>
-          </div>
-          <div className="card kpi">
-            <Sun size={18} className="kpi-icon" />
-            <span>Luminosidade</span>
-            <strong>{telemetria ? telemetria.luz : "--"}</strong>
-          </div>
-          <div className={`card kpi ${telemetria?.alarme_silenciado ? "kpi-alert" : ""}`}>
-            {telemetria?.alarme_silenciado ? (
-              <BellOff size={18} className="kpi-icon" />
-            ) : (
-              <Bell size={18} className="kpi-icon" />
-            )}
-            <span>Alarme</span>
-            <strong>
-              {!telemetria ? "--" : telemetria.alarme_silenciado ? "Silenciado" : "Ativo"}
-            </strong>
-          </div>
-          <div className="card kpi">
-            <Hand size={18} className="kpi-icon" />
-            <span>Modo manual</span>
-            <strong>{telemetria ? (telemetria.modo_manual ? "Sim" : "Não") : "--"}</strong>
-          </div>
-          <div className="card kpi kpi-valve">
-            <Gauge size={18} className="kpi-icon" />
-            <span>Ângulo da válvula</span>
-            <strong>{telemetria ? `${telemetria.servo_angulo}°` : "--°"}</strong>
-          </div>
-        </section>
+            <div className="btn-group">
+              <button className="btn btn-mute" onClick={() => enviarComando("MUTE")}>
+                <BellOff size={17} />
+                <span>Silenciar alarme</span>
+              </button>
+              <button className="btn btn-servo" onClick={() => enviarComando("SERVO")}>
+                <Settings size={17} />
+                <span>Válvula</span>
+              </button>
+            </div>
+          </section>
 
-        {/* Gráfico */}
-        <section className="card chart-card">
-          <h2>Histórico da distância</h2>
-          <div className="chart-container">
-            <canvas ref={canvasRef} />
-          </div>
-        </section>
+          {/* Gráfico */}
+          <section className="card chart-card">
+            <div className="chart-header">
+              <h2>Histórico da distância</h2>
+              <button
+                type="button"
+                className={`active-device-pill ${dispositivoAtivo ? "" : "offline"}`}
+                onClick={() => setDrawerAberto(true)}
+              >
+                <Radio size={14} />
+                <span>
+                  {dispositivoAtivo
+                    ? `Conectado: ${dispositivoAtivo.nome}`
+                    : "Nenhum dispositivo conectado"}
+                </span>
+              </button>
+            </div>
+            <div className="chart-container">
+              <canvas ref={canvasRef} />
+            </div>
+          </section>
 
-        {/* Parâmetros de operação */}
-        <section className="card ops-card">
-          <h2>Como o sistema opera</h2>
-          <ul className="ops-list">
-            <li><Clock size={15} className="icon-fixed" /><span>Gravação no banco</span><b>2 s</b></li>
-            <li><RefreshCw size={15} className="icon-fixed" /><span>Atualização da tela</span><b>2 s</b></li>
-            <li><Ruler size={15} className="icon-fixed" /><span>Leitura serial</span><b>500 ms</b></li>
-            <li><Sun size={15} className="icon-fixed" /><span>Tampa aberta acima de</span><b>LDR 200</b></li>
-            <li><BarChart3 size={15} className="icon-fixed" /><span>Capacidade estimada</span><b>{telemetria ? `${percent}%` : "0%"}</b></li>
-          </ul>
-          <p className="ops-rule">
-            <ShieldCheck size={16} className="icon-fixed" />
-            <span>
-              Em nível crítico ou cheio, o servo ajusta a válvula sozinho e o alarme dispara.
-            </span>
-          </p>
-        </section>
+          {/* Leituras ao vivo */}
+          <section className="kpis">
+            <div className="card kpi">
+              <Ruler size={18} className="kpi-icon" />
+              <span>Distância</span>
+              <strong>{telemetria ? `${telemetria.distancia_cm} cm` : "-- cm"}</strong>
+            </div>
+            <div className="card kpi">
+              <Sun size={18} className="kpi-icon" />
+              <span>Luminosidade</span>
+              <strong>{telemetria ? telemetria.luz : "--"}</strong>
+            </div>
+            <div className={`card kpi ${telemetria?.alarme_silenciado ? "kpi-alert" : ""}`}>
+              {telemetria?.alarme_silenciado ? (
+                <BellOff size={18} className="kpi-icon" />
+              ) : (
+                <Bell size={18} className="kpi-icon" />
+              )}
+              <span>Alarme</span>
+              <strong>
+                {!telemetria ? "--" : telemetria.alarme_silenciado ? "Silenciado" : "Ativo"}
+              </strong>
+            </div>
+            <div className="card kpi">
+              <Hand size={18} className="kpi-icon" />
+              <span>Modo manual</span>
+              <strong>{telemetria ? (telemetria.modo_manual ? "Sim" : "Não") : "--"}</strong>
+            </div>
+            <div className="card kpi kpi-valve">
+              <Gauge size={18} className="kpi-icon" />
+              <span>Ângulo da válvula</span>
+              <strong>{telemetria ? `${telemetria.servo_angulo}°` : "--°"}</strong>
+            </div>
+          </section>
 
-        {/* Tabela */}
-        <section className="card table-card">
-          <div className="card-table-header">
-            <h2>Últimos registros ({historico.length} de 100)</h2>
-            <button className="btn-refresh" onClick={carregarHistorico}>
-              <RefreshCw size={15} />
-              <span>Atualizar</span>
-            </button>
-          </div>
-          <div className="table-wrapper">
-            <table>
-              <thead>
-                <tr>
-                  <th>Data/Hora</th>
-                  <th>Distância</th>
-                  <th>Luz</th>
-                  <th>Nível</th>
-                  <th>Válvula</th>
-                </tr>
-              </thead>
-              <tbody>
-                {historico.length === 0 ? (
+          {/* Parâmetros de operação */}
+          <section className="card ops-card">
+            <h2>Como o sistema opera</h2>
+            <ul className="ops-list">
+              <li><Clock size={15} className="icon-fixed" /><span>Gravação no banco</span><b>2 s</b></li>
+              <li><RefreshCw size={15} className="icon-fixed" /><span>Atualização da tela</span><b>2 s</b></li>
+              <li><Ruler size={15} className="icon-fixed" /><span>Leitura serial</span><b>500 ms</b></li>
+              <li><Sun size={15} className="icon-fixed" /><span>Tampa aberta acima de</span><b>LDR 200</b></li>
+              <li><BarChart3 size={15} className="icon-fixed" /><span>Capacidade estimada</span><b>{telemetria ? `${percent}%` : "0%"}</b></li>
+            </ul>
+            <p className="ops-rule">
+              <ShieldCheck size={16} className="icon-fixed" />
+              <span>
+                Em nível crítico ou cheio, o servo ajusta a válvula sozinho e o alarme dispara.
+              </span>
+            </p>
+          </section>
+
+          {/* Tabela */}
+          <section className="card table-card">
+            <div className="card-table-header">
+              <h2>Últimos registros ({historico.length} de 100)</h2>
+              <button className="btn-refresh" onClick={carregarHistorico}>
+                <RefreshCw size={15} />
+                <span>Atualizar</span>
+              </button>
+            </div>
+            <div className="table-wrapper">
+              <table>
+                <thead>
                   <tr>
-                    <td colSpan="5">Nenhuma leitura registrada ainda.</td>
+                    <th>Data/Hora</th>
+                    <th>Distância</th>
+                    <th>Luz</th>
+                    <th>Nível</th>
+                    <th>Válvula</th>
                   </tr>
-                ) : (
-                  historico.map((row, index) => (
-                    <tr key={row.id ?? index}>
-                      <td>{row.timestamp}</td>
-                      <td>{row.distancia_cm ?? row.distancia} cm</td>
-                      <td>{row.luz}</td>
-                      <td>{row.nivel}</td>
-                      <td>{row.servo_angulo ?? row.servo}°</td>
+                </thead>
+                <tbody>
+                  {historico.length === 0 ? (
+                    <tr>
+                      <td colSpan="5">Nenhuma leitura registrada ainda.</td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      </main>
+                  ) : (
+                    historico.map((row, index) => (
+                      <tr key={row.id ?? index}>
+                        <td>{row.timestamp}</td>
+                        <td>{row.distancia_cm ?? row.distancia} cm</td>
+                        <td>{row.luz}</td>
+                        <td>{row.nivel}</td>
+                        <td>{row.servo_angulo ?? row.servo}°</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </main>
+      )}
     </div>
   );
 }

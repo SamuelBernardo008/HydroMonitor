@@ -8,6 +8,8 @@ import {
   Copy,
   Check,
   RefreshCw,
+  Droplets,
+  Play,
 } from "lucide-react";
 import "./MapaSaoPaulo3D.css";
 
@@ -81,12 +83,50 @@ const ZONAS_GEOMETRIA = [
   },
 ];
 
+function formatarCep(valor) {
+  const digitos = valor.replace(/\D/g, "").slice(0, 8);
+  if (digitos.length > 5) {
+    return `${digitos.slice(0, 5)}-${digitos.slice(5)}`;
+  }
+  return digitos;
+}
+
+function classificarZonaPorCepSP(cepLimpo) {
+  const prefixo = parseInt(cepLimpo.slice(0, 3), 10);
+  if (prefixo >= 10 && prefixo <= 15) return "Centro";
+  if (prefixo >= 20 && prefixo <= 29) return "Zona Norte";
+  if ((prefixo >= 30 && prefixo <= 39) || (prefixo >= 80 && prefixo <= 84)) {
+    return "Zona Leste";
+  }
+  if ((prefixo >= 48 && prefixo <= 49) || prefixo === 58) return "Extremo Sul";
+  if ((prefixo >= 40 && prefixo <= 47) || (prefixo >= 56 && prefixo <= 57)) {
+    return "Zona Sul";
+  }
+  if (prefixo >= 50 && prefixo <= 55) return "Zona Oeste";
+  return "Centro";
+}
+
+function calcularPosicaoPino(geo, idx) {
+  if (idx < geo.slots.length) {
+    return geo.slots[idx];
+  }
+  const extraIdx = idx - geo.slots.length;
+  const angulo = (extraIdx * 137.5 * Math.PI) / 180;
+  const raio = 15 + Math.min(extraIdx * 4, 22);
+  return {
+    x: geo.labelPos.x + Math.cos(angulo) * raio,
+    y: geo.labelPos.y + Math.sin(angulo) * (raio * 0.72),
+  };
+}
+
 export default function MapaSaoPaulo3D({ usuario, onVoltar }) {
   const [aba, setAba] = useState("mapa"); // "mapa" | "cadastro" | "api"
   const [dadosApi, setDadosApi] = useState(null);
+  const [erroApi, setErroApi] = useState("");
   const [zonaHover, setZonaHover] = useState(null);
   const [zonaSelecionada, setZonaSelecionada] = useState("Zona Leste");
   const [carregando, setCarregando] = useState(true);
+  const [atualizandoSabesp, setAtualizandoSabesp] = useState(false);
   const [copiado, setCopiado] = useState(false);
 
   // Estados do formulário de CEP
@@ -95,41 +135,107 @@ export default function MapaSaoPaulo3D({ usuario, onVoltar }) {
   const [erroCep, setErroCep] = useState("");
   const [sucessoCadastro, setSucessoCadastro] = useState("");
   const [buscandoCep, setBuscandoCep] = useState(false);
+  const [salvandoUnidade, setSalvandoUnidade] = useState(false);
 
-  const carregarDados = useCallback(async () => {
+  // Estados do explorador da API Pública
+  const [filtroZonaApi, setFiltroZonaApi] = useState("");
+  const [respostaTesteApi, setRespostaTesteApi] = useState(null);
+  const [statusTesteApi, setStatusTesteApi] = useState(null);
+  const [testandoApi, setTestandoApi] = useState(false);
+
+  const carregarDados = useCallback(async (forcarRefresh = false) => {
     try {
-      const resp = await fetch(`${API_URL}/api/public/abastecimento`);
+      const url = forcarRefresh
+        ? `${API_URL}/api/public/abastecimento?refresh=1`
+        : `${API_URL}/api/public/abastecimento`;
+      const resp = await fetch(url);
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const json = await resp.json();
       setDadosApi(json);
+      setErroApi("");
     } catch (err) {
       console.error("Erro ao carregar mapa SP:", err);
+      setErroApi("Sem conexão com o endpoint público do servidor.");
     } finally {
       setCarregando(false);
     }
   }, []);
 
   useEffect(() => {
-    carregarDados();
-    const interval = setInterval(carregarDados, 15000);
+    carregarDados(false);
+    const interval = setInterval(() => carregarDados(false), 15000);
     return () => clearInterval(interval);
   }, [carregarDados]);
+
+  async function handleAtualizarSabesp() {
+    setAtualizandoSabesp(true);
+    try {
+      await carregarDados(true);
+    } finally {
+      setAtualizandoSabesp(false);
+    }
+  }
 
   async function handleBuscarCep(e) {
     e.preventDefault();
     setErroCep("");
     setSucessoCadastro("");
     setEnderecoCep(null);
-    setBuscandoCep(true);
 
+    const cepLimpo = cepInput.replace(/\D/g, "");
+    if (cepLimpo.length !== 8) {
+      setErroCep("Informe um CEP válido com 8 dígitos.");
+      return;
+    }
+
+    setBuscandoCep(true);
     try {
-      const resp = await fetch(`${API_URL}/api/cep/${cepInput}`);
-      const data = await resp.json();
-      if (!resp.ok) {
-        throw new Error(data.erro || "CEP não encontrado.");
+      let data = null;
+
+      // 1. Tenta primeiro o endpoint do backend Flask
+      try {
+        const resp = await fetch(`${API_URL}/api/cep/${cepLimpo}`);
+        if (resp.ok) {
+          data = await resp.json();
+        } else if (resp.status === 400 || resp.status === 422 || resp.status === 404) {
+          const errJson = await resp.json();
+          throw new Error(errJson.erro || "CEP fora da área de cobertura de São Paulo.");
+        }
+      } catch (backendErr) {
+        if (
+          backendErr.message?.includes("cobertura") ||
+          backendErr.message?.includes("pertence") ||
+          backendErr.message?.includes("encontrado")
+        ) {
+          throw backendErr;
+        }
       }
+
+      // 2. Fallback automático para BrasilAPI v2 caso o Flask não esteja disponível
+      if (!data) {
+        const respBr = await fetch(`https://brasilapi.com.br/api/cep/v2/${cepLimpo}`);
+        if (!respBr.ok) {
+          throw new Error("CEP não encontrado na base nacional.");
+        }
+        const br = await respBr.json();
+        if (br.state !== "SP" || br.city?.toLowerCase() !== "são paulo") {
+          throw new Error(
+            `CEP pertence a ${br.city || "outra cidade"}/${br.state || ""}. Apenas São Paulo/SP é suportado.`
+          );
+        }
+        data = {
+          cep: formatarCep(cepLimpo),
+          logradouro: br.street || "",
+          bairro: br.neighborhood || "Centro",
+          cidade: br.city,
+          uf: br.state,
+          zona: classificarZonaPorCepSP(cepLimpo),
+        };
+      }
+
       setEnderecoCep(data);
     } catch (err) {
-      setErroCep(err.message);
+      setErroCep(err.message || "Erro ao consultar CEP.");
     } finally {
       setBuscandoCep(false);
     }
@@ -139,6 +245,7 @@ export default function MapaSaoPaulo3D({ usuario, onVoltar }) {
     if (!enderecoCep) return;
     setErroCep("");
     setSucessoCadastro("");
+    setSalvandoUnidade(true);
 
     try {
       const resp = await fetch(`${API_URL}/api/unidades`, {
@@ -154,16 +261,18 @@ export default function MapaSaoPaulo3D({ usuario, onVoltar }) {
         }),
       });
       const data = await resp.json();
-      if (!resp.ok) throw new Error(data.erro);
+      if (!resp.ok) throw new Error(data.erro || "Falha ao salvar unidade.");
 
-      setSucessoCadastro(data.mensagem);
+      setSucessoCadastro(data.mensagem || "Unidade vinculada com sucesso!");
       setZonaSelecionada(enderecoCep.zona);
       setCepInput("");
       setEnderecoCep(null);
-      await carregarDados();
+      await carregarDados(false);
       setAba("mapa");
     } catch (err) {
       setErroCep(err.message);
+    } finally {
+      setSalvandoUnidade(false);
     }
   }
 
@@ -174,14 +283,36 @@ export default function MapaSaoPaulo3D({ usuario, onVoltar }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ sem_agua: !semAguaAtual }),
       });
-      await carregarDados();
+      await carregarDados(false);
     } catch (err) {
       console.error("Erro ao alternar status:", err);
     }
   }
 
+  const endpointAtual = filtroZonaApi
+    ? `${API_URL}/api/public/abastecimento?zona=${encodeURIComponent(filtroZonaApi)}`
+    : `${API_URL}/api/public/abastecimento`;
+
+  async function testarEndpointPublico() {
+    setTestandoApi(true);
+    try {
+      const resp = await fetch(endpointAtual);
+      setStatusTesteApi(resp.status);
+      const json = await resp.json();
+      setRespostaTesteApi(json);
+    } catch {
+      setStatusTesteApi("OFFLINE");
+      setRespostaTesteApi({
+        erro: "Não foi possível conectar ao servidor Flask.",
+        endpoint: endpointAtual,
+      });
+    } finally {
+      setTestandoApi(false);
+    }
+  }
+
   function copiarEndpoint() {
-    navigator.clipboard.writeText(`${API_URL}/api/public/abastecimento`);
+    navigator.clipboard.writeText(endpointAtual);
     setCopiado(true);
     setTimeout(() => setCopiado(false), 2000);
   }
@@ -198,6 +329,11 @@ export default function MapaSaoPaulo3D({ usuario, onVoltar }) {
     casas_sem_agua: 0,
     bairros_afetados: [],
     unidades: [],
+  };
+
+  const jsonExibido = respostaTesteApi ?? dadosApi ?? {
+    status: erroApi ? "offline" : "carregando",
+    mensagem: erroApi || "Aguardando resposta da API pública...",
   };
 
   return (
@@ -217,7 +353,7 @@ export default function MapaSaoPaulo3D({ usuario, onVoltar }) {
             Monitoramento Urbano & API Pública — São Paulo
           </h2>
           <p className="sp3d-subtitle">
-            Passe o mouse sobre as regiões de SP para inspecionar bairros e alertas de distribuição
+            Selecione ou passe o cursor sobre as macrozonas de SP para inspecionar bairros e alertas hídricos
           </p>
         </div>
 
@@ -246,6 +382,66 @@ export default function MapaSaoPaulo3D({ usuario, onVoltar }) {
         </div>
       </div>
 
+      {/* Faixa de Mananciais RMSP (Dados Reais Sabesp) */}
+      {dadosApi && (
+        <div className="sp3d-mananciais-strip">
+          <span className="sp3d-manancial-tag">
+            <Droplets size={14} />
+            Mananciais RMSP (Sabesp
+            {dadosApi.mananciais_meta?.data_referencia
+              ? ` • ${dadosApi.mananciais_meta.data_referencia.split("-").reverse().join("/")}`
+              : ""}
+            ):
+          </span>
+
+          {dadosApi.mananciais?.length > 0 ? (
+            dadosApi.mananciais.map((m) => (
+              <span
+                key={m.nome}
+                className="sp3d-manancial-pill"
+                title={
+                  m.chuva_dia_mm != null
+                    ? `Chuva dia: ${m.chuva_dia_mm} mm | Mês: ${m.chuva_mes_mm ?? "-"} mm`
+                    : m.nome
+                }
+              >
+                <strong>{m.nome}</strong> {m.volume_percentual}%
+                {typeof m.variacao_dia === "number" && (
+                  <small
+                    className={
+                      m.variacao_dia > 0
+                        ? "var-up"
+                        : m.variacao_dia < 0
+                        ? "var-down"
+                        : "var-flat"
+                    }
+                  >
+                    {" "}
+                    ({m.variacao_dia > 0 ? `+${m.variacao_dia}` : m.variacao_dia}%)
+                  </small>
+                )}
+              </span>
+            ))
+          ) : (
+            <span className="sp3d-empty">
+              {dadosApi.mananciais_meta?.erro || "Boletim da Sabesp indisponível no momento."}
+            </span>
+          )}
+
+          <button
+            type="button"
+            className="sp3d-toggle-btn"
+            style={{ marginLeft: "auto" }}
+            disabled={atualizandoSabesp}
+            title="Consultar boletim mais recente na API da Sabesp"
+            onClick={handleAtualizarSabesp}
+          >
+            <RefreshCw size={12} />
+            {atualizandoSabesp ? "Consultando..." : "Atualizar Sabesp"}
+          </button>
+        </div>
+      )}
+
       {/* Faixa de Alertas Ativos */}
       {dadosApi?.alertas?.length > 0 && (
         <div className="sp3d-alert-banner">
@@ -261,8 +457,21 @@ export default function MapaSaoPaulo3D({ usuario, onVoltar }) {
       {aba === "mapa" && (
         <div className="sp3d-grid">
           <div className="sp3d-stage">
-            <svg viewBox="0 0 560 490" className="sp3d-svg">
+            <svg
+              viewBox="0 0 560 490"
+              className="sp3d-svg"
+              role="img"
+              aria-label="Mapa 3D das zonas de São Paulo"
+            >
               <defs>
+                <pattern id="sp3dGrid" width="28" height="28" patternUnits="userSpaceOnUse">
+                  <path
+                    d="M 28 0 L 0 0 0 28"
+                    fill="none"
+                    stroke="rgba(255,255,255,0.06)"
+                    strokeWidth="1"
+                  />
+                </pattern>
                 <filter id="glowAqua" x="-30%" y="-30%" width="160%" height="160%">
                   <feGaussianBlur stdDeviation="5" result="blur" />
                   <feMerge>
@@ -279,6 +488,8 @@ export default function MapaSaoPaulo3D({ usuario, onVoltar }) {
                 </filter>
               </defs>
 
+              <rect x="20" y="15" width="520" height="460" rx="24" fill="url(#sp3dGrid)" />
+
               {ZONAS_GEOMETRIA.map((geo) => {
                 const regiao = regioesMap[geo.id];
                 const emAlerta = regiao?.status === "ALERTA_DISTRIBUICAO";
@@ -289,66 +500,69 @@ export default function MapaSaoPaulo3D({ usuario, onVoltar }) {
                 return (
                   <g
                     key={geo.id}
-                    className={`sp3d-region-group ${isHover || isSelected ? "elevated" : ""} ${
-                      emAlerta ? "alerta" : "normal"
-                    }`}
+                    className={`sp3d-region-group ${isSelected ? "selected" : ""} ${
+                      isHover ? "hovered" : ""
+                    } ${emAlerta ? "alerta" : "normal"}`}
                     onMouseEnter={() => setZonaHover(geo.id)}
                     onMouseLeave={() => setZonaHover(null)}
                     onClick={() => setZonaSelecionada(geo.id)}
                   >
-                    {/* Base extrudada 3D (sombra/profundidade) */}
-                    <path d={geo.path} className="sp3d-extrude-base" />
+                    {/* Base extrudada 3D ancorada no plano */}
+                    <path d={geo.path} transform="translate(0, 15)" className="sp3d-extrude-base" />
+                    <path d={geo.path} transform="translate(0, 8)" className="sp3d-extrude-mid" />
 
-                    {/* Superfície superior */}
-                    <path
-                      d={geo.path}
-                      className="sp3d-surface"
-                      filter={
-                        isHover || isSelected
-                          ? emAlerta
-                            ? "url(#glowPink)"
-                            : "url(#glowAqua)"
-                          : undefined
-                      }
-                    />
+                    {/* Superfície superior que levita com pinos e rótulos */}
+                    <g className="sp3d-top-layer">
+                      <path
+                        d={geo.path}
+                        className="sp3d-surface"
+                        filter={
+                          isHover || isSelected
+                            ? emAlerta
+                              ? "url(#glowPink)"
+                              : "url(#glowAqua)"
+                            : undefined
+                        }
+                      />
 
-                    {/* Pinos das casas monitoradas */}
-                    {unidades.slice(0, geo.slots.length).map((u, idx) => {
-                      const slot = geo.slots[idx];
-                      const semAgua = u.status === "SEM_AGUA";
-                      return (
-                        <g key={u.id || idx} transform={`translate(${slot.x}, ${slot.y})`}>
-                          {semAgua && <circle r="10" className="sp3d-pin-pulse" />}
-                          <circle
-                            r="5"
-                            className={semAgua ? "sp3d-pin-alert" : "sp3d-pin-ok"}
-                          />
-                        </g>
-                      );
-                    })}
+                      {/* Pinos de todas as casas monitoradas */}
+                      {unidades.map((u, idx) => {
+                        const slot = calcularPosicaoPino(geo, idx);
+                        const semAgua = u.status === "SEM_AGUA";
+                        return (
+                          <g key={u.id || idx} transform={`translate(${slot.x}, ${slot.y})`}>
+                            {semAgua && <circle r="10" className="sp3d-pin-pulse" />}
+                            <circle
+                              r="5"
+                              className={semAgua ? "sp3d-pin-alert" : "sp3d-pin-ok"}
+                            />
+                          </g>
+                        );
+                      })}
 
-                    {/* Rótulo da zona */}
-                    <text
-                      x={geo.labelPos.x}
-                      y={geo.labelPos.y}
-                      textAnchor="middle"
-                      className="sp3d-region-label"
-                    >
-                      {geo.label}
-                    </text>
-
-                    {(isHover || isSelected) && regiao && (
+                      {/* Rótulo da zona */}
                       <text
                         x={geo.labelPos.x}
-                        y={geo.labelPos.y + 15}
+                        y={geo.labelPos.y}
                         textAnchor="middle"
-                        className="sp3d-region-sublabel"
+                        className="sp3d-region-label"
                       >
-                        {regiao.casas_sem_agua > 0
-                          ? `${regiao.casas_sem_agua} sem água`
-                          : `${regiao.total_casas_monitoradas} casas OK`}
+                        {geo.label}
                       </text>
-                    )}
+
+                      {(isHover || isSelected) && regiao && (
+                        <text
+                          x={geo.labelPos.x}
+                          y={geo.labelPos.y + 15}
+                          textAnchor="middle"
+                          className="sp3d-region-sublabel"
+                        >
+                          {regiao.casas_sem_agua > 0
+                            ? `${regiao.casas_sem_agua} sem água`
+                            : `${regiao.total_casas_monitoradas} casas OK`}
+                        </text>
+                      )}
+                    </g>
                   </g>
                 );
               })}
@@ -366,6 +580,24 @@ export default function MapaSaoPaulo3D({ usuario, onVoltar }) {
 
           {/* Painel Lateral de Inspeção */}
           <aside className="sp3d-inspector">
+            <div className="sp3d-zone-pills">
+              {ZONAS_GEOMETRIA.map((z) => {
+                const alertaZona = regioesMap[z.id]?.status === "ALERTA_DISTRIBUICAO";
+                return (
+                  <button
+                    key={z.id}
+                    type="button"
+                    className={`sp3d-zone-pill ${zonaSelecionada === z.id ? "active" : ""} ${
+                      alertaZona ? "alerta" : ""
+                    }`}
+                    onClick={() => setZonaSelecionada(z.id)}
+                  >
+                    {z.label}
+                  </button>
+                );
+              })}
+            </div>
+
             <div className="sp3d-inspector-header">
               <h3>{infoAtual.zona}</h3>
               <span
@@ -432,16 +664,17 @@ export default function MapaSaoPaulo3D({ usuario, onVoltar }) {
         <div className="sp3d-cep-panel">
           <h3>Cadastrar Ponto de Monitoramento via CEP (São Paulo - SP)</h3>
           <p>
-            Informe o CEP da residência para localizar automaticamente o bairro e a zona no mapa 3D.
+            Informe o CEP da residência para localizar automaticamente o bairro e a macrozona no mapa 3D.
           </p>
 
           <form onSubmit={handleBuscarCep} className="sp3d-cep-form">
             <input
               type="text"
+              inputMode="numeric"
               placeholder="Ex: 01310-100"
               maxLength={9}
               value={cepInput}
-              onChange={(e) => setCepInput(e.target.value)}
+              onChange={(e) => setCepInput(formatarCep(e.target.value))}
               required
             />
             <button type="submit" className="sp3d-btn-primary" disabled={buscandoCep}>
@@ -465,20 +698,47 @@ export default function MapaSaoPaulo3D({ usuario, onVoltar }) {
                 type="button"
                 className="sp3d-btn-primary"
                 onClick={handleCadastrarUnidade}
+                disabled={salvandoUnidade}
               >
-                <CheckCircle2 size={16} /> Adicionar ao Mapa 3D
+                <CheckCircle2 size={16} />{" "}
+                {salvandoUnidade ? "Salvando..." : "Adicionar ao Mapa 3D"}
               </button>
             </div>
           )}
         </div>
       )}
 
-      {/* ABA 3: DOCUMENTAÇÃO E JSON DA API PÚBLICA */}
+      {/* ABA 3: DOCUMENTAÇÃO E TESTE DA API PÚBLICA / GOVERNAMENTAL */}
       {aba === "api" && (
         <div className="sp3d-api-panel">
           <div className="sp3d-endpoint-bar">
             <span className="sp3d-method">GET</span>
-            <code>{API_URL}/api/public/abastecimento</code>
+            <code>{endpointAtual}</code>
+
+            <select
+              className="sp3d-zona-select"
+              aria-label="Filtrar endpoint por zona"
+              value={filtroZonaApi}
+              onChange={(e) => setFiltroZonaApi(e.target.value)}
+            >
+              <option value="">Todas as Zonas</option>
+              {ZONAS_GEOMETRIA.map((z) => (
+                <option key={z.id} value={z.id}>
+                  {z.label}
+                </option>
+              ))}
+            </select>
+
+            <button
+              type="button"
+              className="sp3d-copy-btn"
+              onClick={testarEndpointPublico}
+              disabled={testandoApi}
+            >
+              <Play size={14} />
+              {testandoApi ? "Testando..." : "Testar"}
+            </button>
+
             <button type="button" className="sp3d-copy-btn" onClick={copiarEndpoint}>
               {copiado ? <Check size={15} /> : <Copy size={15} />}
               {copiado ? "Copiado!" : "Copiar URL"}
@@ -486,12 +746,15 @@ export default function MapaSaoPaulo3D({ usuario, onVoltar }) {
           </div>
 
           <p className="sp3d-api-desc">
-            Endpoint público aberto para consulta de bairros afetados e alertas de distribuição em
-            São Paulo. Suporta filtro opcional por zona: <code>?zona=Zona%20Leste</code>.
+            Endpoint aberto (CORS habilitado) para integração com Defesa Civil, Sabesp e portais de
+            dados abertos municipais. Exemplo cURL: <code>curl -s "{endpointAtual}"</code>
+            {statusTesteApi && (
+              <span className="sp3d-http-pill">Status: {statusTesteApi}</span>
+            )}
           </p>
 
           <pre className="sp3d-json-box">
-            {JSON.stringify(dadosApi, null, 2)}
+            {JSON.stringify(jsonExibido, null, 2)}
           </pre>
         </div>
       )}

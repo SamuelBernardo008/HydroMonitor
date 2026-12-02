@@ -1,6 +1,7 @@
 import json
 import os
 import random
+import re
 import secrets
 import smtplib
 import sqlite3
@@ -40,6 +41,34 @@ MQTT_BROKER = "test.mosquitto.org"
 MQTT_PORT = 1883
 TOPICO_TELEMETRIA = "projeto/estacao/dados"
 TOPICO_COMANDOS = "projeto/estacao/comandos"
+
+# ==========================================
+# ENDPOINTS OFICIAIS SABESP (API V4)
+# ==========================================
+SABESP_SISTEMAS_URL = os.environ.get(
+    "SABESP_SISTEMAS_URL",
+    "https://mananciais.sabesp.com.br/api/v4/sistemas",
+).strip()
+
+SABESP_RESUMO_DIARIO_URL = os.environ.get(
+    "SABESP_RESUMO_DIARIO_URL",
+    "https://mananciais.sabesp.com.br/api/v4/sistemas/dados/resumo-diario/{data}",
+).strip()
+
+# Apenas os 7 sistemas produtores principais da RMSP:
+# 64: Cantareira, 65: Alto Tietê, 66: Guarapiranga, 67: Cotia,
+# 68: Rio Grande, 69: Rio Claro, 72: São Lourenço
+ORDEM_SISTEMAS_PRINCIPAIS = [64, 65, 66, 67, 68, 69, 72]
+IDS_SISTEMAS_PRINCIPAIS = set(ORDEM_SISTEMAS_PRINCIPAIS)
+
+ZONAS_SP_VALIDAS = [
+    "Zona Norte",
+    "Centro",
+    "Zona Oeste",
+    "Zona Leste",
+    "Zona Sul",
+    "Extremo Sul",
+]
 
 app = Flask(__name__)
 app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY", "hydrosaver-chave-secreta-2026")
@@ -88,6 +117,49 @@ def init_db():
             usado BOOLEAN DEFAULT 0
         )
     """)
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS unidades_sp (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            usuario_id INTEGER,
+            cep TEXT NOT NULL,
+            logradouro TEXT,
+            bairro TEXT NOT NULL,
+            zona TEXT NOT NULL,
+            nivel_percentual INTEGER DEFAULT 100,
+            status TEXT DEFAULT 'NORMAL',
+            atualizado_em TEXT
+        )
+    """)
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS cache_mananciais (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            data_referencia TEXT,
+            atualizado_em TEXT,
+            sistemas_json TEXT NOT NULL
+        )
+    """)
+
+    # Popula unidades iniciais nas 6 zonas caso a tabela esteja vazia
+    total_unidades = cursor.execute("SELECT COUNT(*) FROM unidades_sp").fetchone()[0]
+    if total_unidades == 0:
+        agora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        unidades_iniciais = [
+            (None, "02011-200", "Rua Voluntários da Pátria", "Santana", "Zona Norte", 92, "NORMAL", agora),
+            (None, "01310-100", "Avenida Paulista", "Bela Vista", "Centro", 88, "NORMAL", agora),
+            (None, "05422-010", "Rua Teodoro Sampaio", "Pinheiros", "Zona Oeste", 95, "NORMAL", agora),
+            (None, "08210-000", "Rua Virgínia Ferni", "Itaquera", "Zona Leste", 15, "SEM_AGUA", agora),
+            (None, "03308-000", "Rua Tuiuti", "Tatuapé", "Zona Leste", 84, "NORMAL", agora),
+            (None, "04750-000", "Avenida Adolfo Pinheiro", "Santo Amaro", "Zona Sul", 90, "NORMAL", agora),
+            (None, "04849-000", "Avenida Dona Belmira Marin", "Grajaú", "Extremo Sul", 78, "NORMAL", agora),
+        ]
+        cursor.executemany(
+            """
+            INSERT INTO unidades_sp (usuario_id, cep, logradouro, bairro, zona, nivel_percentual, status, atualizado_em)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            unidades_iniciais,
+        )
+
     conn.commit()
     conn.close()
 
@@ -240,6 +312,213 @@ def enviar_email_codigo(destinatario, nome, codigo):
         server.starttls()
         server.login(SMTP_EMAIL, SMTP_PASSWORD)
         server.sendmail(SMTP_EMAIL, destinatario, msg.as_string())
+
+
+# ==========================================
+# HELPERS: MAPA SP, CEP & MANANCIAIS SABESP V4
+# ==========================================
+_cache_sistemas_catalogo = {"expira_em": 0, "mapa": {}}
+_cache_mananciais = {"expira_em": 0, "payload": None}
+
+
+def classificar_zona_por_cep_sp(cep_limpo: str) -> str:
+    prefixo = int(cep_limpo[:3])
+    if 10 <= prefixo <= 15:
+        return "Centro"
+    if 20 <= prefixo <= 29:
+        return "Zona Norte"
+    if (30 <= prefixo <= 39) or (80 <= prefixo <= 84):
+        return "Zona Leste"
+    if (48 <= prefixo <= 49) or prefixo == 58:
+        return "Extremo Sul"
+    if (40 <= prefixo <= 47) or (56 <= prefixo <= 57):
+        return "Zona Sul"
+    if 50 <= prefixo <= 55:
+        return "Zona Oeste"
+    return "Centro"
+
+
+def _parse_float(valor, casas: int = 1):
+    if valor is None or isinstance(valor, bool):
+        return None
+    if isinstance(valor, (int, float)):
+        return round(float(valor), casas)
+    texto = str(valor).strip().replace("%", "").replace(",", ".")
+    try:
+        return round(float(texto), casas)
+    except ValueError:
+        return None
+
+
+def _headers_sabesp():
+    return {
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        ),
+        "Accept": "application/json, text/plain, */*",
+        "Accept-Language": "pt-BR,pt;q=0.9,en;q=0.8",
+        "Referer": "https://mananciais.sabesp.com.br/",
+        "Origin": "https://mananciais.sabesp.com.br",
+    }
+
+
+def _obter_catalogo_sistemas_sabesp(forcar: bool = False) -> dict:
+    """Consulta /api/v4/sistemas e retorna um dicionário {idSistema: nome}."""
+    agora_ts = time.time()
+    if (
+        not forcar
+        and _cache_sistemas_catalogo["mapa"]
+        and agora_ts < _cache_sistemas_catalogo["expira_em"]
+    ):
+        return _cache_sistemas_catalogo["mapa"]
+
+    try:
+        resp = http_requests.get(SABESP_SISTEMAS_URL, headers=_headers_sabesp(), timeout=8)
+        if resp.status_code == 200:
+            payload = resp.json()
+            lista = payload.get("data") or []
+            mapa = {}
+            for item in lista:
+                sid = item.get("id")
+                nome = (item.get("name") or item.get("nome") or "").strip()
+                if sid is not None and nome:
+                    mapa[int(sid)] = nome
+            if mapa:
+                _cache_sistemas_catalogo["mapa"] = mapa
+                _cache_sistemas_catalogo["expira_em"] = agora_ts + 86400  # 24 horas
+                return mapa
+    except Exception as e:
+        print(f"[SABESP] Falha ao buscar catálogo /api/v4/sistemas: {e}")
+
+    return _cache_sistemas_catalogo["mapa"]
+
+
+def _salvar_cache_mananciais_db(data_referencia: str, sistemas: list):
+    agora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    conn = sqlite3.connect(DB_FILE)
+    cursor = conn.cursor()
+    cursor.execute(
+        """
+        INSERT OR REPLACE INTO cache_mananciais (id, data_referencia, atualizado_em, sistemas_json)
+        VALUES (1, ?, ?, ?)
+        """,
+        (data_referencia, agora, json.dumps(sistemas, ensure_ascii=False)),
+    )
+    conn.commit()
+    conn.close()
+
+
+def _ler_cache_mananciais_db():
+    conn = sqlite3.connect(DB_FILE)
+    conn.row_factory = sqlite3.Row
+    row = conn.execute(
+        "SELECT data_referencia, atualizado_em, sistemas_json FROM cache_mananciais WHERE id = 1"
+    ).fetchone()
+    conn.close()
+    if not row:
+        return None
+    sistemas_salvos = [
+        s for s in json.loads(row["sistemas_json"])
+        if s.get("id") in IDS_SISTEMAS_PRINCIPAIS
+    ]
+    if not sistemas_salvos:
+        return None
+    return {
+        "fonte": "Sabesp — Portal dos Mananciais (cache local)",
+        "status": "cache_persistido",
+        "data_referencia": row["data_referencia"],
+        "atualizado_em": row["atualizado_em"],
+        "sistemas": sistemas_salvos,
+    }
+
+
+def obter_mananciais_rmsp(forcar_atualizacao: bool = False):
+    """Combina /api/v4/sistemas + /api/v4/sistemas/dados/resumo-diario/{data} com cache SQLite."""
+    agora_ts = time.time()
+    if (
+        not forcar_atualizacao
+        and _cache_mananciais["payload"]
+        and agora_ts < _cache_mananciais["expira_em"]
+    ):
+        return _cache_mananciais["payload"]
+
+    catalogo = _obter_catalogo_sistemas_sabesp(forcar=forcar_atualizacao)
+    ultimo_erro = None
+
+    for dias_atras in range(0, 4):
+        data_consulta = (datetime.now() - timedelta(days=dias_atras)).strftime("%Y-%m-%d")
+        url = SABESP_RESUMO_DIARIO_URL.replace("{data}", data_consulta)
+
+        try:
+            resp = http_requests.get(url, headers=_headers_sabesp(), timeout=8)
+            if resp.status_code != 200:
+                ultimo_erro = f"HTTP {resp.status_code} em {data_consulta}"
+                continue
+
+            payload = resp.json()
+            registros = payload.get("data") or []
+            if not registros:
+                ultimo_erro = f"Sem dados publicados para {data_consulta}"
+                continue
+
+            sistemas = []
+            data_boletim = data_consulta
+
+            for item in registros:
+                sid = item.get("idSistema")
+                if sid is None or int(sid) not in IDS_SISTEMAS_PRINCIPAIS:
+                    continue
+
+                sid_int = int(sid)
+                nome = catalogo.get(sid_int, f"Sistema {sid_int}")
+                vol = _parse_float(item.get("volumeUtilArmazenadoPorcentagem"), casas=1)
+                if vol is None:
+                    continue
+
+                if item.get("date"):
+                    data_boletim = str(item["date"]).split("T")[0]
+
+                sistemas.append({
+                    "id": sid_int,
+                    "nome": nome,
+                    "volume_percentual": vol,
+                    "variacao_dia": _parse_float(item.get("variacaoVolumeUtil"), casas=2),
+                    "volume_util_hm3": _parse_float(item.get("volumeUtilArmazenadoHm3"), casas=2),
+                    "chuva_dia_mm": _parse_float(item.get("chuva"), casas=1),
+                    "chuva_mes_mm": _parse_float(item.get("chuvaAcumuladaNoMes"), casas=1),
+                })
+
+            if sistemas:
+                sistemas.sort(key=lambda s: ORDEM_SISTEMAS_PRINCIPAIS.index(s["id"]))
+                resultado = {
+                    "fonte": "Sabesp — Portal dos Mananciais (API v4)",
+                    "status": "online",
+                    "data_referencia": data_boletim,
+                    "atualizado_em": datetime.now().isoformat(timespec="seconds"),
+                    "sistemas": sistemas,
+                }
+                _cache_mananciais["payload"] = resultado
+                _cache_mananciais["expira_em"] = agora_ts + 1800  # 30 minutos
+                _salvar_cache_mananciais_db(data_boletim, sistemas)
+                return resultado
+
+        except Exception as e:
+            ultimo_erro = str(e)
+
+    cache_db = _ler_cache_mananciais_db()
+    if cache_db:
+        _cache_mananciais["payload"] = cache_db
+        _cache_mananciais["expira_em"] = agora_ts + 300
+        return cache_db
+
+    return {
+        "fonte": "Sabesp — Portal dos Mananciais (API v4)",
+        "status": "indisponivel",
+        "data_referencia": None,
+        "erro": ultimo_erro or "Boletim da Sabesp indisponível no momento.",
+        "sistemas": [],
+    }
 
 
 # ==========================================
@@ -544,7 +823,6 @@ def enviar_comando():
     if comando not in {"MUTE", "SERVO"}:
         return jsonify({"erro": "Comando inválido"}), 400
 
-    # Reutiliza a conexão MQTT já ativa em segundo plano (sem abrir/fechar sockets)
     if mqtt_client_global is None or not mqtt_client_global.is_connected():
         return jsonify({"erro": "Cliente MQTT do servidor ainda está conectando ao broker."}), 503
 
@@ -559,6 +837,248 @@ def enviar_comando():
     conn.close()
 
     return jsonify({"status": "ok", "comando": comando}), 201
+
+
+# ==========================================
+# ROTAS DO MAPA 3D SP & API PÚBLICA
+# ==========================================
+
+@app.route("/api/cep/<cep>", methods=["GET"])
+def consultar_cep_sp(cep):
+    cep_limpo = re.sub(r"\D", "", cep or "")
+    if len(cep_limpo) != 8:
+        return jsonify({"erro": "CEP inválido. Informe 8 dígitos."}), 400
+
+    prefixo = int(cep_limpo[:3])
+    if not ((10 <= prefixo <= 58) or (80 <= prefixo <= 84)):
+        return jsonify({"erro": "Este CEP não pertence ao município de São Paulo/SP."}), 422
+
+    logradouro = ""
+    bairro = ""
+    cidade = ""
+    uf = ""
+
+    # 1. Consulta ViaCEP
+    try:
+        resp = http_requests.get(f"https://viacep.com.br/ws/{cep_limpo}/json/", timeout=5)
+        if resp.status_code == 200:
+            data = resp.json()
+            if data.get("erro"):
+                return jsonify({"erro": "CEP não encontrado."}), 404
+            logradouro = data.get("logradouro", "")
+            bairro = data.get("bairro", "")
+            cidade = data.get("localidade", "")
+            uf = data.get("uf", "")
+    except Exception:
+        pass
+
+    # 2. Fallback BrasilAPI caso ViaCEP esteja indisponível
+    if not cidade:
+        try:
+            resp_br = http_requests.get(f"https://brasilapi.com.br/api/cep/v2/{cep_limpo}", timeout=5)
+            if resp_br.status_code == 404:
+                return jsonify({"erro": "CEP não encontrado."}), 404
+            if resp_br.status_code == 200:
+                br = resp_br.json()
+                logradouro = br.get("street", "")
+                bairro = br.get("neighborhood", "")
+                cidade = br.get("city", "")
+                uf = br.get("state", "")
+        except Exception as e:
+            return jsonify({"erro": f"Falha ao consultar serviço de CEP: {str(e)}"}), 502
+
+    if uf.upper() != "SP" or cidade.lower() != "são paulo":
+        return jsonify({
+            "erro": f"CEP pertence a {cidade}/{uf}. Apenas São Paulo/SP está habilitado no mapa."
+        }), 422
+
+    cep_formatado = f"{cep_limpo[:5]}-{cep_limpo[5:]}"
+    zona = classificar_zona_por_cep_sp(cep_limpo)
+
+    return jsonify({
+        "cep": cep_formatado,
+        "logradouro": logradouro,
+        "bairro": bairro or "Centro",
+        "cidade": cidade,
+        "uf": uf,
+        "zona": zona,
+    }), 200
+
+
+@app.route("/api/unidades", methods=["POST"])
+def cadastrar_unidade_sp():
+    dados = request.get_json(silent=True) or {}
+    usuario_id = dados.get("usuario_id")
+    cep = (dados.get("cep") or "").strip()
+    logradouro = (dados.get("logradouro") or "").strip()
+    bairro = (dados.get("bairro") or "").strip()
+    zona = (dados.get("zona") or "").strip()
+    nivel_percentual = int(dados.get("nivel_percentual", 100))
+
+    if not cep or not bairro or zona not in ZONAS_SP_VALIDAS:
+        return jsonify({"erro": "Dados incompletos ou zona de São Paulo inválida."}), 400
+
+    agora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    status = "SEM_AGUA" if nivel_percentual <= 10 else "NORMAL"
+
+    conn = sqlite3.connect(DB_FILE)
+    cursor = conn.cursor()
+    cursor.execute(
+        """
+        INSERT INTO unidades_sp (usuario_id, cep, logradouro, bairro, zona, nivel_percentual, status, atualizado_em)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (usuario_id, cep, logradouro, bairro, zona, nivel_percentual, status, agora),
+    )
+    unidade_id = cursor.lastrowid
+    conn.commit()
+    conn.close()
+
+    return jsonify({
+        "mensagem": f"Unidade em {bairro} ({zona}) adicionada ao mapa 3D!",
+        "unidade": {
+            "id": unidade_id,
+            "cep": cep,
+            "logradouro": logradouro,
+            "bairro": bairro,
+            "zona": zona,
+            "nivel_percentual": nivel_percentual,
+            "status": status,
+        },
+    }), 201
+
+
+@app.route("/api/unidades/<int:unidade_id>/status", methods=["PATCH"])
+def alternar_status_unidade_sp(unidade_id):
+    dados = request.get_json(silent=True) or {}
+    sem_agua = bool(dados.get("sem_agua"))
+    novo_status = "SEM_AGUA" if sem_agua else "NORMAL"
+    novo_nivel = 0 if sem_agua else 95
+    agora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+    conn = sqlite3.connect(DB_FILE)
+    cursor = conn.cursor()
+    cursor.execute(
+        """
+        UPDATE unidades_sp
+        SET status = ?, nivel_percentual = ?, atualizado_em = ?
+        WHERE id = ?
+        """,
+        (novo_status, novo_nivel, agora, unidade_id),
+    )
+    alterados = cursor.rowcount
+    conn.commit()
+    conn.close()
+
+    if alterados == 0:
+        return jsonify({"erro": "Unidade não encontrada."}), 404
+
+    return jsonify({
+        "id": unidade_id,
+        "status": novo_status,
+        "nivel_percentual": novo_nivel,
+    }), 200
+
+
+@app.route("/api/public/mananciais", methods=["GET", "POST"])
+def api_publica_mananciais():
+    if request.method == "POST":
+        dados = request.get_json(silent=True) or {}
+        sistemas = dados.get("sistemas") or []
+        data_ref = dados.get("data_referencia") or datetime.now().strftime("%Y-%m-%d")
+        if not sistemas:
+            return jsonify({"erro": "Envie uma lista 'sistemas' válida."}), 400
+        _salvar_cache_mananciais_db(data_ref, sistemas)
+        _cache_mananciais["payload"] = None
+        return jsonify({"mensagem": "Boletim dos mananciais salvo!", "total": len(sistemas)}), 201
+
+    forcar = request.args.get("refresh") == "1"
+    dados = obter_mananciais_rmsp(forcar_atualizacao=forcar)
+    status_code = 200 if dados["sistemas"] else 503
+    return jsonify(dados), status_code
+
+
+@app.route("/api/public/abastecimento", methods=["GET"])
+def api_publica_abastecimento():
+    filtro_zona = (request.args.get("zona") or "").strip()
+    forcar_sabesp = request.args.get("refresh") == "1"
+
+    conn = sqlite3.connect(DB_FILE)
+    conn.row_factory = sqlite3.Row
+    rows = conn.execute(
+        """
+        SELECT id, cep, logradouro, bairro, zona, nivel_percentual, status, atualizado_em
+        FROM unidades_sp
+        ORDER BY id ASC
+        """
+    ).fetchall()
+    conn.close()
+
+    zonas_alvo = (
+        [z for z in ZONAS_SP_VALIDAS if z.lower() == filtro_zona.lower()]
+        if filtro_zona
+        else ZONAS_SP_VALIDAS
+    )
+
+    agrupado = {z: [] for z in zonas_alvo}
+    for r in rows:
+        z = r["zona"]
+        if z in agrupado:
+            agrupado[z].append({
+                "id": r["id"],
+                "cep": r["cep"],
+                "logradouro": r["logradouro"] or "",
+                "bairro": r["bairro"],
+                "zona": z,
+                "nivel_percentual": r["nivel_percentual"],
+                "status": r["status"],
+                "atualizado_em": r["atualizado_em"],
+            })
+
+    regioes = []
+    alertas = []
+
+    for zona in zonas_alvo:
+        unidades = agrupado[zona]
+        sem_agua_list = [u for u in unidades if u["status"] == "SEM_AGUA"]
+        casas_sem_agua = len(sem_agua_list)
+        bairros_afetados = sorted(list({u["bairro"] for u in sem_agua_list}))
+        status_zona = "ALERTA_DISTRIBUICAO" if casas_sem_agua > 0 else "NORMAL"
+
+        regioes.append({
+            "zona": zona,
+            "status": status_zona,
+            "total_casas_monitoradas": len(unidades),
+            "casas_sem_agua": casas_sem_agua,
+            "bairros_afetados": bairros_afetados,
+            "unidades": unidades,
+        })
+
+        if casas_sem_agua > 0:
+            alertas.append({
+                "zona": zona,
+                "bairros": bairros_afetados,
+                "casas_afetadas": casas_sem_agua,
+                "mensagem": f"{zona} ({', '.join(bairros_afetados)}): {casas_sem_agua} unidade(s) sem água",
+            })
+
+    sabesp = obter_mananciais_rmsp(forcar_atualizacao=forcar_sabesp)
+
+    return jsonify({
+        "fonte": "HydroMonitor SP — API Pública de Monitoramento Hídrico",
+        "municipio": "São Paulo - SP",
+        "atualizado_em": datetime.now().isoformat(timespec="seconds"),
+        "total_alertas_ativos": len(alertas),
+        "alertas": alertas,
+        "mananciais_meta": {
+            "fonte": sabesp["fonte"],
+            "status": sabesp["status"],
+            "data_referencia": sabesp["data_referencia"],
+            "erro": sabesp.get("erro"),
+        },
+        "mananciais": sabesp["sistemas"],
+        "regioes": regioes,
+    }), 200
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useLayoutEffect, useRef } from "react";
 import {
   ZoomOut,
   ZoomIn,
@@ -10,6 +10,7 @@ import {
   Moon,
   Contrast,
   Leaf,
+  RotateCcw,
 } from "lucide-react";
 
 export function ThemeMenu({ theme, setTheme }) {
@@ -23,17 +24,54 @@ export function ThemeMenu({ theme, setTheme }) {
   });
 
   const menuRef = useRef(null);
+  const dropdownRef = useRef(null);
+  const lockedZoomRef = useRef(zoom);
+  const lockedRectRef = useRef(null);
 
   useEffect(() => {
-    const handleResize = () => setScreenWidth(window.innerWidth);
+    const handleResize = () => {
+      setScreenWidth(window.innerWidth);
+      // Reancora o popup se a janela mudar de tamanho enquanto estiver aberto
+      lockedRectRef.current = null;
+    };
     window.addEventListener("resize", handleResize);
     return () => window.removeEventListener("resize", handleResize);
   }, []);
 
-  useEffect(() => {
+  // Aplica o zoom e mantém o popup travado no mesmo tamanho e posição enquanto estiver aberto
+  useLayoutEffect(() => {
     document.documentElement.style.zoom = `${zoom}%`;
     localStorage.setItem("hydrosaver-zoom", String(zoom));
-  }, [zoom]);
+
+    const el = dropdownRef.current;
+    if (!open || !el) {
+      lockedZoomRef.current = zoom;
+      lockedRectRef.current = null;
+      return;
+    }
+
+    // Momento em que o popup acabou de abrir: salva o zoom e a posição inicial na tela
+    if (!lockedRectRef.current) {
+      el.style.transformOrigin = "top left";
+      el.style.transform = "";
+      lockedZoomRef.current = zoom;
+      lockedRectRef.current = el.getBoundingClientRect();
+      return;
+    }
+
+    // Enquanto estiver aberto, compensa a escala e o deslocamento para o botão não fugir do cursor
+    const currentFactor = zoom / 100;
+    const scaleRatio = lockedZoomRef.current / zoom;
+
+    el.style.transformOrigin = "top left";
+    el.style.transform = `scale(${scaleRatio})`;
+
+    const currentRect = el.getBoundingClientRect();
+    const dx = (lockedRectRef.current.left - currentRect.left) / currentFactor;
+    const dy = (lockedRectRef.current.top - currentRect.top) / currentFactor;
+
+    el.style.transform = `translate(${dx}px, ${dy}px) scale(${scaleRatio})`;
+  }, [zoom, open, screenWidth]);
 
   useEffect(() => {
     const handleClickOutside = (e) => {
@@ -55,6 +93,7 @@ export function ThemeMenu({ theme, setTheme }) {
 
   const handleZoomOut = () => setZoom((prev) => Math.max(80, prev - 10));
   const handleZoomIn = () => setZoom((prev) => Math.min(130, prev + 10));
+  const handleZoomReset = () => setZoom(100);
 
   const currentTheme = theme || "ocean";
   const isBaseTheme =
@@ -112,7 +151,6 @@ export function ThemeMenu({ theme, setTheme }) {
     zIndex: 1000,
     display: "flex",
     alignItems: "center",
-    gap: isMobile ? "5px" : "8px",
   };
 
   const triggerStyle = isTablet
@@ -126,44 +164,15 @@ export function ThemeMenu({ theme, setTheme }) {
   const dropdownStyle = {
     position: "absolute",
     top: "calc(100% + 10px)",
-    left: 0,
-    right: "auto",
-    width: "285px",
+    right: 0,
+    left: "auto",
+    width: "290px",
     maxWidth: "calc(100vw - 24px)",
     zIndex: 1001,
   };
 
   return (
     <div className="theme-menu-wrapper" style={wrapperStyle} ref={menuRef}>
-      {/* Botão -Zoom */}
-      <button
-        type="button"
-        className="theme-menu-trigger zoom-btn"
-        style={triggerStyle}
-        onClick={handleZoomOut}
-        disabled={zoom <= 80}
-        title={`Diminuir zoom (Atual: ${zoom}%)`}
-        aria-label="Diminuir zoom"
-      >
-        <ZoomOut size={16} />
-        {!isMobile && <span>Zoom</span>}
-      </button>
-
-      {/* Botão +Zoom */}
-      <button
-        type="button"
-        className="theme-menu-trigger zoom-btn"
-        style={triggerStyle}
-        onClick={handleZoomIn}
-        disabled={zoom >= 130}
-        title={`Aumentar zoom (Atual: ${zoom}%)`}
-        aria-label="Aumentar zoom"
-      >
-        <ZoomIn size={16} />
-        {!isMobile && <span>Zoom</span>}
-      </button>
-
-      {/* Menu Suspenso de Aparência */}
       <div className="theme-dropdown-anchor" style={{ position: "relative" }}>
         <button
           type="button"
@@ -179,7 +188,12 @@ export function ThemeMenu({ theme, setTheme }) {
         </button>
 
         {open && (
-          <div className="theme-menu-dropdown" style={dropdownStyle} role="menu">
+          <div
+            ref={dropdownRef}
+            className="theme-menu-dropdown"
+            style={dropdownStyle}
+            role="menu"
+          >
             <div className="theme-menu-title">Exibição e Acessibilidade</div>
 
             {/* Botão 1 (Cíclico): Azul Oceano (Padrão) -> Modo Claro -> Modo Escuro */}
@@ -233,6 +247,59 @@ export function ThemeMenu({ theme, setTheme }) {
               </div>
               {isComfort && <span className="theme-badge-active">Ativo</span>}
             </button>
+
+            <div className="theme-menu-divider" />
+
+            {/* Controles de Zoom integrados ao popup */}
+            <div className="theme-zoom-header">
+              <span className="theme-menu-title" style={{ padding: 0 }}>
+                Zoom da Interface
+              </span>
+              {zoom !== 100 && (
+                <button
+                  type="button"
+                  className="theme-zoom-reset"
+                  onClick={handleZoomReset}
+                  title="Restaurar zoom para 100%"
+                >
+                  <RotateCcw size={12} />
+                  <span>Resetar</span>
+                </button>
+              )}
+            </div>
+
+            <div className="theme-zoom-controls">
+              <button
+                type="button"
+                className="theme-zoom-step"
+                onClick={handleZoomOut}
+                disabled={zoom <= 80}
+                title="Diminuir zoom"
+                aria-label="Diminuir zoom"
+              >
+                <ZoomOut size={16} />
+              </button>
+
+              <button
+                type="button"
+                className="theme-zoom-value"
+                onClick={handleZoomReset}
+                title="Clique para restaurar 100%"
+              >
+                {zoom}%
+              </button>
+
+              <button
+                type="button"
+                className="theme-zoom-step"
+                onClick={handleZoomIn}
+                disabled={zoom >= 130}
+                title="Aumentar zoom"
+                aria-label="Aumentar zoom"
+              >
+                <ZoomIn size={16} />
+              </button>
+            </div>
           </div>
         )}
       </div>

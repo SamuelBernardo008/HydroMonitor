@@ -345,7 +345,6 @@ textarea {
   font-family: inherit;
   display: flex;
   align-items: center;
-  gap: 8px;
 }
 
 .theme-dropdown-anchor {
@@ -380,21 +379,12 @@ textarea {
   transform: scale(0.96);
 }
 
-.theme-menu-trigger:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
-.zoom-btn {
-  padding: 9px 13px;
-}
-
 .theme-menu-dropdown {
   position: absolute;
   top: calc(100% + 10px);
-  left: 0;
-  right: auto;
-  width: 285px;
+  right: 0;
+  left: auto;
+  width: 290px;
   max-width: calc(100vw - 24px);
   padding: 12px;
   border-radius: 18px;
@@ -466,24 +456,98 @@ textarea {
   color: var(--accent-primary);
 }
 
+.theme-menu-divider {
+  height: 1px;
+  background: var(--divider-color);
+  margin: 2px 0;
+}
+
+.theme-zoom-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 6px;
+}
+
+.theme-zoom-reset {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: transparent;
+  border: none;
+  padding: 0;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--accent-primary);
+  cursor: pointer;
+}
+
+.theme-zoom-reset:hover {
+  text-decoration: underline;
+}
+
+.theme-zoom-controls {
+  display: grid;
+  grid-template-columns: 42px 1fr 42px;
+  align-items: center;
+  gap: 6px;
+  padding: 5px;
+  border-radius: 12px;
+  background: var(--subcard-bg);
+  border: 1px solid var(--subcard-border);
+}
+
+.theme-zoom-step {
+  height: 34px;
+  border-radius: 9px;
+  background: transparent;
+  border: 1px solid var(--subcard-border);
+  color: var(--text-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.theme-zoom-step:hover:not(:disabled) {
+  background: var(--hover-tint);
+  border-color: var(--accent-primary);
+  color: var(--accent-primary);
+}
+
+.theme-zoom-step:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.theme-zoom-value {
+  height: 34px;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  font-family: var(--font-mono);
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.theme-zoom-value:hover {
+  background: var(--hover-tint);
+}
+
 [data-theme="contrast"] .theme-menu-trigger,
 [data-theme="contrast"] .theme-menu-dropdown {
   box-shadow: none;
 }
 
 @media (max-width: 640px) {
-  .theme-menu-wrapper {
-    gap: 5px;
-  }
-
   .theme-menu-trigger {
     padding: 6px 9px;
     font-size: 0.78rem;
     gap: 5px;
-  }
-
-  .zoom-btn {
-    padding: 6px 9px;
   }
 }
 
