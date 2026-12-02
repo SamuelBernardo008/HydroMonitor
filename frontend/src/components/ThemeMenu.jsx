@@ -5,6 +5,7 @@ import {
   Palette,
   ChevronDown,
   ChevronUp,
+  Droplets,
   Sun,
   Moon,
   Contrast,
@@ -23,20 +24,17 @@ export function ThemeMenu({ theme, setTheme }) {
 
   const menuRef = useRef(null);
 
-  // Atualiza largura da tela para responsividade
   useEffect(() => {
     const handleResize = () => setScreenWidth(window.innerWidth);
     window.addEventListener("resize", handleResize);
     return () => window.removeEventListener("resize", handleResize);
   }, []);
 
-  // Aplica o nível de zoom na página e salva no localStorage
   useEffect(() => {
     document.documentElement.style.zoom = `${zoom}%`;
     localStorage.setItem("hydrosaver-zoom", String(zoom));
   }, [zoom]);
 
-  // Fecha o menu ao clicar fora dele ou pressionar ESC
   useEffect(() => {
     const handleClickOutside = (e) => {
       if (menuRef.current && !menuRef.current.contains(e.target)) {
@@ -58,13 +56,53 @@ export function ThemeMenu({ theme, setTheme }) {
   const handleZoomOut = () => setZoom((prev) => Math.max(80, prev - 10));
   const handleZoomIn = () => setZoom((prev) => Math.min(130, prev + 10));
 
-  const isLight = theme === "light";
-  const isContrast = theme === "contrast";
-  const isComfort = theme === "comfort";
+  const currentTheme = theme || "ocean";
+  const isBaseTheme =
+    currentTheme === "ocean" ||
+    currentTheme === "light" ||
+    currentTheme === "dark";
+  const isContrast = currentTheme === "contrast";
+  const isComfort = currentTheme === "comfort";
 
-  const toggleLightDark = () => setTheme(isLight ? "dark" : "light");
-  const toggleContrast = () => setTheme(isContrast ? "dark" : "contrast");
-  const toggleComfort = () => setTheme(isComfort ? "dark" : "comfort");
+  // Ciclo no mesmo botão: Azul Oceano (Padrão) -> Modo Claro -> Modo Escuro -> Azul Oceano
+  const cycleMainTheme = () => {
+    if (currentTheme === "ocean") {
+      setTheme("light");
+    } else if (currentTheme === "light") {
+      setTheme("dark");
+    } else {
+      setTheme("ocean");
+    }
+  };
+
+  // Alterna Alto Contraste (volta para o padrão Azul Oceano se desativar)
+  const toggleContrast = () => {
+    setTheme(isContrast ? "ocean" : "contrast");
+  };
+
+  // Alterna Modo Conforto (volta para o padrão Azul Oceano se desativar)
+  const toggleComfort = () => {
+    setTheme(isComfort ? "ocean" : "comfort");
+  };
+
+  // Textos e ícones dinâmicos para o botão cíclico
+  let MainIcon = Sun;
+  let mainLabel = "Mudar para Modo Claro";
+  let mainDesc = "Atual: Azul Oceano (Padrão)";
+
+  if (currentTheme === "light") {
+    MainIcon = Moon;
+    mainLabel = "Mudar para Modo Escuro";
+    mainDesc = "Atual: Modo Claro";
+  } else if (currentTheme === "dark") {
+    MainIcon = Droplets;
+    mainLabel = "Voltar para Azul Oceano";
+    mainDesc = "Atual: Modo Escuro";
+  } else {
+    MainIcon = Droplets;
+    mainLabel = "Alternar Tema Principal";
+    mainDesc = "Ciclo: Oceano → Claro → Escuro";
+  }
 
   const isTablet = screenWidth <= 900;
   const isMobile = screenWidth <= 640;
@@ -90,7 +128,7 @@ export function ThemeMenu({ theme, setTheme }) {
     top: "calc(100% + 10px)",
     left: 0,
     right: "auto",
-    width: "275px",
+    width: "285px",
     maxWidth: "calc(100vw - 24px)",
     zIndex: 1001,
   };
@@ -144,40 +182,23 @@ export function ThemeMenu({ theme, setTheme }) {
           <div className="theme-menu-dropdown" style={dropdownStyle} role="menu">
             <div className="theme-menu-title">Exibição e Acessibilidade</div>
 
-            {/* Botão 1: Alternar Claro / Escuro */}
+            {/* Botão 1 (Cíclico): Azul Oceano (Padrão) -> Modo Claro -> Modo Escuro */}
             <button
               type="button"
               role="menuitem"
-              className={`theme-option-btn ${theme === "dark" || isLight ? "active" : ""}`}
-              onClick={toggleLightDark}
+              className={`theme-option-btn ${isBaseTheme ? "active" : ""}`}
+              onClick={cycleMainTheme}
             >
               <div className="theme-option-info">
                 <span className="theme-option-label">
-                  {isLight ? (
-                    <>
-                      <Moon size={16} /> Mudar para Modo Escuro
-                    </>
-                  ) : (
-                    <>
-                      <Sun size={16} /> Mudar para Modo Claro
-                    </>
-                  )}
+                  <MainIcon size={16} /> {mainLabel}
                 </span>
-                <span className="theme-option-desc">
-                  Atual:{" "}
-                  {isLight
-                    ? "Modo Claro"
-                    : theme === "dark"
-                    ? "Modo Escuro (Padrão)"
-                    : "Outro modo ativo"}
-                </span>
+                <span className="theme-option-desc">{mainDesc}</span>
               </div>
-              {(theme === "dark" || isLight) && (
-                <span className="theme-badge-active">Ativo</span>
-              )}
+              {isBaseTheme && <span className="theme-badge-active">Ativo</span>}
             </button>
 
-            {/* Botão 2: Alto Contraste */}
+            {/* Botão 2 (Separado): Alto Contraste */}
             <button
               type="button"
               role="menuitem"
@@ -195,7 +216,7 @@ export function ThemeMenu({ theme, setTheme }) {
               {isContrast && <span className="theme-badge-active">Ativo</span>}
             </button>
 
-            {/* Botão 3: Modo Conforto */}
+            {/* Botão 3 (Separado): Modo Conforto */}
             <button
               type="button"
               role="menuitem"

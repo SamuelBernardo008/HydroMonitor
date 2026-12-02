@@ -22,7 +22,7 @@ body,
   width: 100%;
   padding: 1.25rem 2rem 2.5rem;
   font-family: var(--font-body, "Sora", "Segoe UI", system-ui, sans-serif);
-  color: var(--text-primary, #ffffff);
+  color: #ffffff;
   position: relative;
   overflow-x: hidden;
 
@@ -57,19 +57,35 @@ body,
   background-size: 26px 26px, 100% 100%, 100% 100%;
 }
 
-.app-shell > * {
-  position: relative;
-  z-index: 1;
-}
-
-/* Barra superior (Tema, Mapa SP, Usuário e Sair) */
+/* Hierarquia de camadas (corrige a sobreposição do dropdown sem alterar o tamanho) */
 .top-bar {
+  position: relative;
+  z-index: 1000;
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
   gap: 1rem;
   margin-bottom: 1.4rem;
+}
+
+.brand-bar {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  margin-bottom: 1.5rem;
+}
+
+.bento {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: repeat(12, 1fr);
+  gap: 1.25rem;
 }
 
 .user-bar {
@@ -143,15 +159,6 @@ body,
 }
 
 /* Cabeçalho da marca + chips de status */
-.brand-bar {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: center;
-  gap: 1rem;
-  margin-bottom: 1.5rem;
-}
-
 .brand {
   display: flex;
   align-items: center;
@@ -217,13 +224,6 @@ body,
   background: rgba(255, 46, 147, 0.22);
   border-color: rgba(255, 115, 182, 0.75);
   color: #ffd1e6;
-}
-
-/* Bento Grid */
-.bento {
-  display: grid;
-  grid-template-columns: repeat(12, 1fr);
-  gap: 1.25rem;
 }
 
 .card {
@@ -612,6 +612,201 @@ tbody tr:hover {
 
 .icon-fixed {
   flex-shrink: 0;
+}
+
+/* =========================================================
+   ADAPTAÇÃO AUTOMÁTICA PARA OS TEMAS ESCURO, CLARO, CONTRASTE E CONFORTO
+   (Mantém o Azul Oceano como padrão 100% idêntico ao original acima)
+   ========================================================= */
+[data-theme="dark"] .app-shell,
+[data-theme="light"] .app-shell,
+[data-theme="contrast"] .app-shell,
+[data-theme="comfort"] .app-shell {
+  background: var(--bg-page);
+  color: var(--text-primary);
+}
+
+[data-theme="dark"] .app-shell::before,
+[data-theme="dark"] .app-shell::after,
+[data-theme="light"] .app-shell::before,
+[data-theme="light"] .app-shell::after,
+[data-theme="contrast"] .app-shell::before,
+[data-theme="contrast"] .app-shell::after,
+[data-theme="comfort"] .app-shell::before,
+[data-theme="comfort"] .app-shell::after {
+  display: none;
+}
+
+[data-theme="dark"] .card,
+[data-theme="light"] .card,
+[data-theme="contrast"] .card,
+[data-theme="comfort"] .card {
+  background: var(--glass-bg);
+  border: var(--card-border-width) solid var(--subcard-border);
+  box-shadow: var(--card-shadow);
+  color: var(--text-primary);
+}
+
+[data-theme="dark"] .card h2,
+[data-theme="light"] .card h2,
+[data-theme="contrast"] .card h2,
+[data-theme="comfort"] .card h2 {
+  border-left-color: var(--accent-primary);
+  color: var(--text-primary);
+}
+
+[data-theme="dark"] .brand p,
+[data-theme="light"] .brand p,
+[data-theme="contrast"] .brand p,
+[data-theme="comfort"] .brand p,
+[data-theme="dark"] .kpi span,
+[data-theme="light"] .kpi span,
+[data-theme="contrast"] .kpi span,
+[data-theme="comfort"] .kpi span {
+  color: var(--text-secondary);
+}
+
+[data-theme="dark"] .header-accent,
+[data-theme="light"] .header-accent,
+[data-theme="contrast"] .header-accent,
+[data-theme="comfort"] .header-accent,
+[data-theme="dark"] th,
+[data-theme="light"] th,
+[data-theme="contrast"] th,
+[data-theme="comfort"] th,
+[data-theme="dark"] .ops-list li b,
+[data-theme="light"] .ops-list li b,
+[data-theme="contrast"] .ops-list li b,
+[data-theme="comfort"] .ops-list li b {
+  color: var(--accent-primary);
+}
+
+[data-theme="dark"] .user-badge,
+[data-theme="light"] .user-badge,
+[data-theme="contrast"] .user-badge,
+[data-theme="comfort"] .user-badge,
+[data-theme="dark"] .chip,
+[data-theme="light"] .chip,
+[data-theme="contrast"] .chip,
+[data-theme="comfort"] .chip {
+  background: var(--glass-bg);
+  border-color: var(--subcard-border);
+  color: var(--text-primary);
+}
+
+[data-theme="dark"] .chip-ok,
+[data-theme="light"] .chip-ok,
+[data-theme="contrast"] .chip-ok,
+[data-theme="comfort"] .chip-ok,
+[data-theme="dark"] .alert-ok,
+[data-theme="light"] .alert-ok,
+[data-theme="contrast"] .alert-ok,
+[data-theme="comfort"] .alert-ok,
+[data-theme="dark"] .level-1,
+[data-theme="light"] .level-1,
+[data-theme="contrast"] .level-1,
+[data-theme="comfort"] .level-1 {
+  background: var(--ok-bg);
+  border-color: var(--ok-border);
+  color: var(--ok-text);
+}
+
+[data-theme="dark"] .chip-bad,
+[data-theme="light"] .chip-bad,
+[data-theme="contrast"] .chip-bad,
+[data-theme="comfort"] .chip-bad,
+[data-theme="dark"] .level-3,
+[data-theme="light"] .level-3,
+[data-theme="contrast"] .level-3,
+[data-theme="comfort"] .level-3,
+[data-theme="dark"] .btn-logout,
+[data-theme="light"] .btn-logout,
+[data-theme="contrast"] .btn-logout,
+[data-theme="comfort"] .btn-logout {
+  background: var(--danger-bg);
+  border-color: var(--danger-border);
+  color: var(--danger-text);
+}
+
+[data-theme="dark"] .alert-offline,
+[data-theme="light"] .alert-offline,
+[data-theme="contrast"] .alert-offline,
+[data-theme="comfort"] .alert-offline,
+[data-theme="dark"] .level-0,
+[data-theme="light"] .level-0,
+[data-theme="contrast"] .level-0,
+[data-theme="comfort"] .level-0,
+[data-theme="dark"] .ops-list li,
+[data-theme="light"] .ops-list li,
+[data-theme="contrast"] .ops-list li,
+[data-theme="comfort"] .ops-list li,
+[data-theme="dark"] .table-wrapper,
+[data-theme="light"] .table-wrapper,
+[data-theme="contrast"] .table-wrapper,
+[data-theme="comfort"] .table-wrapper {
+  background: var(--subcard-bg);
+  border-color: var(--subcard-border);
+  color: var(--text-secondary);
+}
+
+[data-theme="dark"] thead,
+[data-theme="light"] thead,
+[data-theme="contrast"] thead,
+[data-theme="comfort"] thead {
+  background: var(--table-header-bg);
+}
+
+[data-theme="dark"] td,
+[data-theme="light"] td,
+[data-theme="contrast"] td,
+[data-theme="comfort"] td {
+  color: var(--text-primary);
+  border-bottom-color: var(--divider-color);
+}
+
+[data-theme="dark"] .tank-container,
+[data-theme="light"] .tank-container,
+[data-theme="contrast"] .tank-container,
+[data-theme="comfort"] .tank-container {
+  background: var(--tank-bg);
+  border-color: var(--tank-border);
+  box-shadow: var(--tank-shadow);
+}
+
+[data-theme="dark"] .tank-water,
+[data-theme="light"] .tank-water,
+[data-theme="contrast"] .tank-water,
+[data-theme="comfort"] .tank-water {
+  background: var(--water-gradient);
+  box-shadow: var(--water-glow);
+}
+
+[data-theme="dark"] .tank-percent,
+[data-theme="light"] .tank-percent,
+[data-theme="contrast"] .tank-percent,
+[data-theme="comfort"] .tank-percent {
+  background: var(--tank-pill-bg);
+  color: var(--tank-pill-text);
+  border-color: var(--tank-pill-border);
+}
+
+[data-theme="dark"] .btn-mute,
+[data-theme="light"] .btn-mute,
+[data-theme="contrast"] .btn-mute,
+[data-theme="comfort"] .btn-mute {
+  background: var(--btn-mute-bg);
+  border-color: var(--btn-mute-border);
+  color: var(--text-primary);
+}
+
+[data-theme="dark"] .btn-servo,
+[data-theme="light"] .btn-servo,
+[data-theme="contrast"] .btn-servo,
+[data-theme="comfort"] .btn-servo {
+  background: var(--btn-servo-bg);
+  color: var(--btn-servo-text);
+  border: var(--btn-servo-border);
+  box-shadow: var(--btn-servo-shadow);
 }
 
 /* Responsividade */
