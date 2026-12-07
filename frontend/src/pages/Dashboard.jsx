@@ -34,7 +34,8 @@ import { DeviceDrawer } from "../components/DeviceDrawer";
 
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5000";
 const MQTT_HOST = import.meta.env.VITE_MQTT_HOST || "test.mosquitto.org";
-const PORTA_WEBSOCKETS = Number(import.meta.env.VITE_MQTT_PORT) || 8081;
+const RAW_PORT = Number(import.meta.env.VITE_MQTT_PORT) || 8081;
+const PORTA_WEBSOCKETS = RAW_PORT === 8080 ? 8081 : RAW_PORT;
 
 const DISPOSITIVO_PADRAO = {
   id: "projeto/estacao",
@@ -228,19 +229,61 @@ export default function Dashboard({ usuario, onLogout }) {
   useEffect(() => {
     if (!window.Paho?.MQTT) return;
 
-    const clientId = "web_" + Math.floor(Math.random() * 10000);
+    let ativo = true;
+    let reconnectTimer = null;
+
+    const clientId = "web_" + Math.floor(Math.random() * 100000);
+    const wsPath = MQTT_HOST.includes("emqx") ? "/mqtt" : "";
     const client = new window.Paho.MQTT.Client(
       MQTT_HOST,
       Number(PORTA_WEBSOCKETS),
-      "",
+      wsPath,
       clientId
     );
     mqttClientRef.current = client;
 
+    const agendarReconexao = () => {
+      if (!ativo || reconnectTimer) return;
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        if (ativo && !client.isConnected()) {
+          conectar();
+        }
+      }, 4000);
+    };
+
+    const handleOffline = () => {
+      topicoInscritoRef.current = null;
+      if (ativo) {
+        setMqttConectado(false);
+        setTelemetria(null);
+      }
+      try {
+        if (client.isConnected()) {
+          client.disconnect();
+        }
+      } catch {
+        // Ignora erro ao encerrar socket offline
+      }
+    };
+
+    const handleOnline = () => {
+      if (ativo && !client.isConnected()) {
+        conectar();
+      }
+    };
+
+    window.addEventListener("offline", handleOffline);
+    window.addEventListener("online", handleOnline);
+
     client.onConnectionLost = (response) => {
       console.log("Conexão MQTT perdida:", response);
       topicoInscritoRef.current = null;
-      setMqttConectado(false);
+      if (ativo) {
+        setMqttConectado(false);
+        setTelemetria(null);
+        agendarReconexao();
+      }
     };
 
     client.onMessageArrived = (message) => {
@@ -252,23 +295,47 @@ export default function Dashboard({ usuario, onLogout }) {
       }
     };
 
-    try {
-      const usarSSL = Number(PORTA_WEBSOCKETS) === 8081 || Number(PORTA_WEBSOCKETS) === 8084;
-      client.connect({
-        useSSL: usarSSL,
-        onSuccess: () => {
-          setMqttConectado(true);
-        },
-        onFailure: (err) => {
-          console.warn("Falha ao conectar MQTT:", err);
+    function conectar() {
+      if (!ativo || !navigator.onLine) return;
+      try {
+        const usarSSL =
+          Number(PORTA_WEBSOCKETS) === 8081 || Number(PORTA_WEBSOCKETS) === 8084;
+        client.connect({
+          useSSL: usarSSL,
+          keepAliveInterval: 5,
+          timeout: 5,
+          onSuccess: () => {
+            if (!ativo || !client.isConnected()) return;
+            setMqttConectado(true);
+          },
+          onFailure: (err) => {
+            console.warn("Falha ao conectar MQTT:", err);
+            if (ativo) {
+              setMqttConectado(false);
+              setTelemetria(null);
+              agendarReconexao();
+            }
+          },
+        });
+      } catch {
+        if (ativo) {
           setMqttConectado(false);
-        },
-      });
-    } catch {
-      setMqttConectado(false);
+          setTelemetria(null);
+          agendarReconexao();
+        }
+      }
     }
 
+    conectar();
+
     return () => {
+      ativo = false;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      window.removeEventListener("offline", handleOffline);
+      window.removeEventListener("online", handleOnline);
+      topicoInscritoRef.current = null;
+      client.onConnectionLost = () => {};
+      client.onMessageArrived = () => {};
       try {
         if (client.isConnected()) {
           client.disconnect();
@@ -282,7 +349,7 @@ export default function Dashboard({ usuario, onLogout }) {
   // --- INSCRIÇÃO DINÂMICA POR DISPOSITIVO (ESTILO BLUETOOTH) ---
   useEffect(() => {
     const client = mqttClientRef.current;
-    if (!client || !mqttConectado) return;
+    if (!client || !mqttConectado || !client.isConnected()) return;
 
     if (topicoInscritoRef.current) {
       try {
@@ -327,15 +394,6 @@ export default function Dashboard({ usuario, onLogout }) {
       const lista = Array.isArray(resposta) ? resposta : resposta.historico || [];
       setHistorico(lista);
 
-      const atualApi = !Array.isArray(resposta) ? resposta.atual : lista[0];
-      if (
-        atualApi &&
-        (dispositivoAtivo.id === "projeto/estacao" ||
-          atualApi.device_id === dispositivoAtivo.id)
-      ) {
-        aplicarLeitura(atualApi);
-      }
-
       if (chartRef.current && chartRef.current.canvas) {
         const labels = lista.map((row) =>
           row.timestamp ? row.timestamp.split(" ")[1] || row.timestamp : ""
@@ -352,13 +410,15 @@ export default function Dashboard({ usuario, onLogout }) {
       console.error("Erro ao carregar histórico:", err);
       setServidorAtivo(false);
     }
-  }, [aplicarLeitura, dispositivoAtivo]);
+  }, [dispositivoAtivo]);
 
   useEffect(() => {
+    if (!mqttConectado) return;
+
     carregarHistorico();
     const timer = setInterval(carregarHistorico, 2000);
     return () => clearInterval(timer);
-  }, [carregarHistorico]);
+  }, [carregarHistorico, mqttConectado]);
 
   // --- AÇÕES DA GAVETA DE DISPOSITIVOS ---
   function handleConectarDispositivo(dev) {
@@ -392,30 +452,21 @@ export default function Dashboard({ usuario, onLogout }) {
     }
   }
 
-  // --- ENVIO DE COMANDOS ("MUTE" ou "SERVO" via MQTT com fallback para API Flask) ---
-  async function enviarComando(cmd) {
+  // --- ENVIO DE COMANDOS ("MUTE" ou "SERVO" EXCLUSIVAMENTE VIA MQTT) ---
+  function enviarComando(cmd) {
     if (!dispositivoAtivo) return;
 
     const client = mqttClientRef.current;
-    if (client && mqttConectado) {
-      try {
-        const msg = new window.Paho.MQTT.Message(cmd);
-        msg.destinationName = getTopicoComandos(dispositivoAtivo.id);
-        client.send(msg);
-        return;
-      } catch (err) {
-        console.warn("Falha no envio direto via MQTT, usando fallback HTTP:", err);
-      }
+    if (!client || !mqttConectado || !client.isConnected()) {
+      return;
     }
 
     try {
-      await fetch(`${API_URL}/api/comandos`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ comando: cmd, device_id: dispositivoAtivo.id }),
-      });
+      const msg = new window.Paho.MQTT.Message(cmd);
+      msg.destinationName = getTopicoComandos(dispositivoAtivo.id);
+      client.send(msg);
     } catch (err) {
-      console.error("Erro ao enviar comando:", err);
+      console.error("Erro ao enviar comando via MQTT:", err);
     }
   }
 
@@ -573,11 +624,19 @@ export default function Dashboard({ usuario, onLogout }) {
             </div>
 
             <div className="btn-group">
-              <button className="btn btn-mute" onClick={() => enviarComando("MUTE")}>
+              <button
+                className="btn btn-mute"
+                disabled={!mqttConectado || !dispositivoAtivo}
+                onClick={() => enviarComando("MUTE")}
+              >
                 <BellOff size={17} />
                 <span>Silenciar alarme</span>
               </button>
-              <button className="btn btn-servo" onClick={() => enviarComando("SERVO")}>
+              <button
+                className="btn btn-servo"
+                disabled={!mqttConectado || !dispositivoAtivo}
+                onClick={() => enviarComando("SERVO")}
+              >
                 <Settings size={17} />
                 <span>Válvula</span>
               </button>
@@ -663,7 +722,11 @@ export default function Dashboard({ usuario, onLogout }) {
           <section className="card table-card">
             <div className="card-table-header">
               <h2>Últimos registros ({historico.length} de 100)</h2>
-              <button className="btn-refresh" onClick={carregarHistorico}>
+              <button
+                className="btn-refresh"
+                disabled={!mqttConectado}
+                onClick={carregarHistorico}
+              >
                 <RefreshCw size={15} />
                 <span>Atualizar</span>
               </button>
