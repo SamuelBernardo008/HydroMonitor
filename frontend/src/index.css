@@ -1,54 +1,43 @@
 :root {
-  --aquamarine: #00F5D4;
-  --deep-sky: #00BBF9;
-  --brandeis-blue: #006FFC;
-  --electric-blue: #0022FF;
-  --oxford-blue: #00142F;
+--aquamarine: #00F5D4;
+--deep-sky: #00BBF9;
+--brandeis-blue: #006FFC;
+--electric-blue: #0022FF;
+--oxford-blue: #00142F;
 
-  --text-main: #f8fafc;
-  --text-muted: #93c5fd;
-  --glass-bg: linear-gradient(
-    135deg,
-    rgba(255, 255, 255, 0.09) 0%,
-    rgba(0, 187, 249, 0.05) 50%,
-    rgba(0, 245, 212, 0.07) 100%
-  );
+--text-main: var(--text-primary, #f8fafc);
 }
 
-* {
-  box-sizing: border-box;
-  margin: 0;
-  padding: 0;
-  font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+*,
+*::before,
+*::after {
+box-sizing: border-box;
+margin: 0;
+padding: 0;
 }
 
 body {
-  min-height: 100vh;
-  background-color: var(--oxford-blue);
-  background-image:
-    radial-gradient(circle at 15% 20%, rgba(0, 187, 249, 0.22) 0%, transparent 42%),
-    radial-gradient(circle at 85% 30%, rgba(0, 111, 252, 0.25) 0%, transparent 45%),
-    radial-gradient(circle at 50% 90%, rgba(0, 245, 212, 0.14) 0%, transparent 50%);
-  background-attachment: fixed;
-  color: var(--text-main);
-  padding: 24px 20px 40px;
+min-height: 100vh;
+background: var(--bg-page);
+color: var(--text-primary);
+font-family: var(--font-sans, "Sora", "Segoe UI", system-ui, -apple-system, sans-serif);
 }
 
-/* Scrollbar personalizada */
+/* Scrollbar personalizada adaptativa aos 5 temas */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+width: 6px;
+height: 6px;
 }
 
 ::-webkit-scrollbar-track {
-  background: rgba(0, 20, 47, 0.6);
+background: var(--subcard-bg, rgba(0, 20, 47, 0.6));
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(0, 187, 249, 0.4);
-  border-radius: 999px;
+background: var(--subcard-border, rgba(0, 187, 249, 0.4));
+border-radius: 999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--aquamarine);
+background: var(--accent-primary, #00F5D4);
 }
