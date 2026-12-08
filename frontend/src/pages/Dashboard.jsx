@@ -626,10 +626,6 @@ export default function Dashboard({ usuario, onLogout }) {
         </div>
 
         <div className="header-right">
-          <span className="user-badge">
-            Usuário: <strong>{usuario?.nome || "Usuário"}</strong>
-          </span>
-
           <ThemeMenu theme={theme} setTheme={setTheme} />
 
           {paginaAtual === "dashboard" ? (
@@ -651,6 +647,10 @@ export default function Dashboard({ usuario, onLogout }) {
               <span>Painel Principal</span>
             </button>
           )}
+
+          <span className="user-badge">
+            Usuário: <strong>{usuario?.nome || "Usuário"}</strong>
+          </span>
 
           <button type="button" className="btn-logout" onClick={onLogout}>
             <LogOut size={15} />
