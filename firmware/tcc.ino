@@ -13,10 +13,8 @@ const char* mqtt_server = "test.mosquitto.org";
 const int mqtt_port = 1883;
 
 // Tópicos exclusivos do projeto
-// (Para dispositivos customizados, troque para "hydromonitor/<ID>/dados", "/comandos" e "/config")
 const char* topico_telemetria = "projeto/estacao/dados";
 const char* topico_comandos   = "projeto/estacao/comandos";
-const char* topico_config     = "projeto/estacao/config";
 
 WiFiClient espClient;
 PubSubClient client(espClient);
@@ -32,8 +30,13 @@ const int BTN_MUTE = 23, BTN_SERVO = 22, LDR_PIN = 35;
 
 Servo meuServo;
 
-// Profundidade/altura do reservatório em cm (padrão 30 cm, atualizado pelo site)
-float alturaReservatorio = 30.0;
+// Calibração do reservatório:
+// - 4 cm fixos no topo (distância mínima estável do sensor ultrassônico = 100%)
+// - Profundidade configurável pelo site e salva na memória interna (NVS) do ESP32
+const float DIST_CHEIO_CM = 4.0;
+float profundidadeCaixaCm = 28.0; // Distância até o fundo (0%)
+float ultimaDistValida = 28.0;
+int falhasConsecutivas = 0;
 
 // Variáveis de estado
 bool alarmeSilenciado = false;
@@ -43,56 +46,53 @@ bool btnMuteAnt = HIGH, btnServoAnt = HIGH;
 int nivelAnterior = -1;
 int anguloServoAnterior = -1;
 
-const int LIMIAR_LUZ = 200; // No ESP32 o ADC vai de 0 a 4095
+const int LIMIAR_LUZ = 200; // No ESP32 vai até 4095. Ajuste se necessário.
 unsigned long ultimoEnvioDados = 0;
 
 // ==========================================
-// 3. FUNÇÕES AUXILIARES (CONFIGURAÇÃO, WI-FI E MQTT)
+// 3. FUNÇÕES AUXILIARES (CALIBRAÇÃO, WI-FI E MQTT)
 // ==========================================
-
-void atualizarAlturaReservatorio(float novaAltura) {
-  if (novaAltura >= 10.0 && novaAltura <= 1000.0) {
-    alturaReservatorio = novaAltura;
-    preferences.putFloat("altura_cm", alturaReservatorio);
-
-    Serial.print("Profundidade do reservatorio atualizada para: ");
-    Serial.print(alturaReservatorio, 1);
-    Serial.println(" cm");
-  } else {
-    Serial.println("Valor de altura invalido (use entre 10 e 1000 cm).");
+bool aplicarProfundidade(float novaProfundidade) {
+  if (novaProfundidade < 10.0 || novaProfundidade > 380.0) {
+    Serial.println("Profundidade ignorada: informe um valor entre 10 cm e 380 cm.");
+    return false;
   }
+
+  profundidadeCaixaCm = novaProfundidade;
+  preferences.putFloat("profundidade", profundidadeCaixaCm);
+
+  Serial.print("Profundidade salva na memoria do ESP32: ");
+  Serial.print(profundidadeCaixaCm, 1);
+  Serial.println(" cm");
+  return true;
 }
 
-// Executada automaticamente ao receber comandos ("MUTE", "SERVO") ou configuração ("ALTURA:100")
+// Executada automaticamente quando a interface mandar "MUTE", "SERVO" ou "PROFUNDIDADE:<cm>"
 void callbackMQTT(char* topic, byte* payload, unsigned int length) {
   if (length == 0) return;
 
-  String msg = "";
+  String comando = "";
   for (unsigned int i = 0; i < length; i++) {
-    msg += (char)payload[i];
+    comando += (char)payload[i];
   }
-  msg.trim();
+  comando.trim();
+  comando.toUpperCase();
 
-  String msgUpper = msg;
-  msgUpper.toUpperCase();
+  Serial.print("Comando MQTT recebido: ");
+  Serial.println(comando);
 
-  Serial.print("MQTT [");
-  Serial.print(topic);
-  Serial.print("]: ");
-  Serial.println(msg);
-
-  if (msgUpper == "MUTE") {
+  if (comando == "MUTE") {
     alarmeSilenciado = true;
-  } else if (msgUpper == "SERVO") {
+  } else if (comando == "SERVO") {
     if (!controleManualAtivo) {
       controleManualAtivo = true;
-      posicaoServoManual = true;
+      posicaoServoManual = (nivelAnterior == 3);
     } else {
       posicaoServoManual = !posicaoServoManual;
     }
-  } else if (msgUpper.startsWith("ALTURA:")) {
-    float novaAltura = msg.substring(7).toFloat();
-    atualizarAlturaReservatorio(novaAltura);
+  } else if (comando.startsWith("PROFUNDIDADE:")) {
+    float novaProf = comando.substring(13).toFloat();
+    aplicarProfundidade(novaProf);
   }
 }
 
@@ -122,7 +122,6 @@ void reconectarMQTT() {
     if (client.connect(clientId.c_str())) {
       Serial.println(" Conectado!");
       client.subscribe(topico_comandos);
-      client.subscribe(topico_config);
     } else {
       Serial.print(" Falhou (rc=");
       Serial.print(client.state());
@@ -153,21 +152,22 @@ void setup() {
   anguloServoAnterior = 90;
 
   Serial.begin(115200);
-  Serial.setTimeout(50);
 
-  // Carrega a última altura salva na flash do ESP32 (ou 30.0 cm na primeira vez)
+  // Carrega a última profundidade salva na memória interna (NVS) do ESP32
   preferences.begin("hydromonitor", false);
-  alturaReservatorio = preferences.getFloat("altura_cm", 30.0);
-  if (alturaReservatorio < 10.0 || alturaReservatorio > 1000.0) {
-    alturaReservatorio = 30.0;
+  profundidadeCaixaCm = preferences.getFloat("profundidade", 28.0);
+  if (profundidadeCaixaCm < 10.0 || profundidadeCaixaCm > 380.0) {
+    profundidadeCaixaCm = 28.0;
   }
+  ultimaDistValida = profundidadeCaixaCm;
 
-  Serial.print("Profundidade ativa do reservatorio: ");
-  Serial.print(alturaReservatorio, 1);
+  Serial.print("Profundidade carregada da memoria: ");
+  Serial.print(profundidadeCaixaCm, 1);
   Serial.println(" cm");
 
   conectarWiFi();
   client.setServer(mqtt_server, mqtt_port);
+  client.setBufferSize(512);
   client.setCallback(callbackMQTT);
 }
 
@@ -180,23 +180,18 @@ void loop() {
   }
   client.loop();
 
-  // 0. Leitura de Comandos da Serial (M, S ou ALTURA:100)
+  // 0. Leitura de Comandos da Serial (backup local)
   if (Serial.available() > 0) {
-    String cmdSerial = Serial.readStringUntil('\n');
-    cmdSerial.trim();
-    cmdSerial.toUpperCase();
-
-    if (cmdSerial == "M") {
+    char comando = Serial.read();
+    if (comando == 'M') {
       alarmeSilenciado = true;
-    } else if (cmdSerial == "S") {
+    } else if (comando == 'S') {
       if (!controleManualAtivo) {
         controleManualAtivo = true;
-        posicaoServoManual = true;
+        posicaoServoManual = (nivelAnterior == 3);
       } else {
         posicaoServoManual = !posicaoServoManual;
       }
-    } else if (cmdSerial.startsWith("ALTURA:")) {
-      atualizarAlturaReservatorio(cmdSerial.substring(7).toFloat());
     }
   }
 
@@ -212,44 +207,58 @@ void loop() {
   }
   btnMuteAnt = btnMuteAtual;
 
-  // 3. Leitura do Sensor Ultrassônico (média de 3 amostras)
-  float somaDist = 0;
+  // 3. Leitura do Sensor Ultrassônico (mediana de 5 leituras)
+  float leituras[5];
   int leiturasValidas = 0;
-  for (int i = 0; i < 3; i++) {
+  for (int i = 0; i < 5; i++) {
     digitalWrite(TRIG, LOW);
     delayMicroseconds(2);
     digitalWrite(TRIG, HIGH);
     delayMicroseconds(10);
     digitalWrite(TRIG, LOW);
 
-    long duracao = pulseIn(ECHO, HIGH, 25000);
+    // Timeout de 30.000 us cobre até ~500 cm (atende caixas grandes até 380 cm)
+    long duracao = pulseIn(ECHO, HIGH, 30000);
     float d = (duracao > 0) ? (duracao * 0.0343) / 2.0 : 0.0;
-    if (d > 0 && d < 400) {
-      somaDist += d;
-      leiturasValidas++;
+    if (d >= 2.0 && d <= 400.0) {
+      leituras[leiturasValidas++] = d;
     }
-    delay(10);
+    delay(15);
   }
 
-  float dist = (leiturasValidas > 0) ? (somaDist / leiturasValidas) : 0.0;
+  float dist = ultimaDistValida;
+  if (leiturasValidas > 0) {
+    falhasConsecutivas = 0;
+    for (int i = 0; i < leiturasValidas - 1; i++) {
+      for (int j = i + 1; j < leiturasValidas; j++) {
+        if (leituras[j] < leituras[i]) {
+          float tmp = leituras[i];
+          leituras[i] = leituras[j];
+          leituras[j] = tmp;
+        }
+      }
+    }
+    dist = leituras[leiturasValidas / 2];
+    ultimaDistValida = dist;
+  } else {
+    falhasConsecutivas++;
+    if (falhasConsecutivas >= 10) {
+      dist = 0.0; // Só indica erro se perder 10 ciclos seguidos
+    }
+  }
 
-  // Determina o Nível de Água proporcional à altura cadastrada no site
-  // (Tolerância de +3 cm no fundo evita "fora de alcance" quando a caixa esvazia totalmente)
+  // Determina o Nível de Água proporcional à profundidade configurada (4 cm = 100%, profundidade = 0%)
+  float faixa = profundidadeCaixaCm - DIST_CHEIO_CM;
+  float limiteCheio = DIST_CHEIO_CM + (faixa * 0.33); // ~67% a 100% = CHEIO
+  float limiteMedio = DIST_CHEIO_CM + (faixa * 0.70); // ~30% a 67% = MÉDIO
+  float margemFundo = (faixa * 0.25 > 15.0) ? (faixa * 0.25) : 15.0;
+  float distMaxValida = profundidadeCaixaCm + margemFundo;
+  if (distMaxValida > 400.0) distMaxValida = 400.0;
+
   int nivelAtual = 0;
-  if (dist > 0 && dist <= (alturaReservatorio + 3.0)) {
-    float colunaAgua = alturaReservatorio - dist;
-    if (colunaAgua < 0.0) colunaAgua = 0.0;
-
-    float percentualAgua = (colunaAgua / alturaReservatorio) * 100.0;
-
-    if (percentualAgua >= 67.0) {
-      nivelAtual = 1; // CHEIO (>= 2/3 da altura)
-    } else if (percentualAgua >= 33.0) {
-      nivelAtual = 2; // MÉDIO (entre 1/3 e 2/3 da altura)
-    } else {
-      nivelAtual = 3; // CRÍTICO (< 1/3 da altura)
-    }
-  }
+  if (dist > 0 && dist <= limiteCheio) nivelAtual = 1;
+  else if (dist > limiteCheio && dist <= limiteMedio) nivelAtual = 2;
+  else if (dist > limiteMedio && dist <= distMaxValida) nivelAtual = 3;
 
   if (nivelAtual != nivelAnterior && nivelAtual != 0) {
     controleManualAtivo = false;
@@ -278,20 +287,17 @@ void loop() {
     digitalWrite(LED_Y, LOW);
     digitalWrite(LED_R, LOW);
     digitalWrite(BUZZER_PIN, LOW);
-  }
-  else if (nivelAtual == 2) {
+  } else if (nivelAtual == 2) {
     digitalWrite(LED_G, LOW);
     digitalWrite(LED_Y, HIGH);
     digitalWrite(LED_R, LOW);
     digitalWrite(BUZZER_PIN, LOW);
-  }
-  else if (nivelAtual == 3) {
+  } else if (nivelAtual == 3) {
     digitalWrite(LED_G, LOW);
     digitalWrite(LED_Y, LOW);
     digitalWrite(LED_R, HIGH);
     digitalWrite(BUZZER_PIN, !alarmeSilenciado ? HIGH : LOW);
-  }
-  else {
+  } else {
     digitalWrite(LED_G, LOW);
     digitalWrite(LED_Y, LOW);
     digitalWrite(LED_R, LOW);
@@ -317,12 +323,12 @@ void loop() {
     ultimoEnvioDados = millis();
 
     String jsonPayload = "{\"distancia_cm\":" + String(dist, 1) +
-                         ",\"altura_cm\":" + String(alturaReservatorio, 1) +
                          ",\"luz\":" + String(leituraLDR) +
                          ",\"nivel\":" + String(nivelAtual) +
                          ",\"alarme_silenciado\":" + String(alarmeSilenciado ? "true" : "false") +
                          ",\"modo_manual\":" + String(controleManualAtivo ? "true" : "false") +
-                         ",\"servo_angulo\":" + String(anguloAlvo) + "}";
+                         ",\"servo_angulo\":" + String(anguloAlvo) +
+                         ",\"profundidade_cm\":" + String(profundidadeCaixaCm, 1) + "}";
 
     Serial.println(jsonPayload);
     client.publish(topico_telemetria, jsonPayload.c_str());

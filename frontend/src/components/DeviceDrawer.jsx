@@ -11,8 +11,14 @@ import {
   Trash2,
   Power,
   Radio,
+  Ruler,
+  Save,
+  CheckCircle2,
+  AlertCircle,
 } from "lucide-react";
 import "./DeviceDrawer.css";
+
+const PROFUNDIDADE_PADRAO = 28;
 
 export function DeviceDrawer({
   aberto,
@@ -23,12 +29,22 @@ export function DeviceDrawer({
   onDesconectar,
   onAdicionar,
   onRemover,
+  onAtualizarProfundidade,
   mqttConectado,
   servidorAtivo,
   ultimaHora,
+  telemetria,
 }) {
   const [novoId, setNovoId] = useState("");
   const [novoNome, setNovoNome] = useState("");
+  const [novaProfundidade, setNovaProfundidade] = useState(
+    String(PROFUNDIDADE_PADRAO)
+  );
+
+  const [calProfundidade, setCalProfundidade] = useState(
+    String(PROFUNDIDADE_PADRAO)
+  );
+  const [feedbackCalibracao, setFeedbackCalibracao] = useState(null);
 
   useEffect(() => {
     if (!aberto) return;
@@ -39,15 +55,75 @@ export function DeviceDrawer({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [aberto, onFechar]);
 
+  useEffect(() => {
+    if (!dispositivoAtivo) {
+      setFeedbackCalibracao(null);
+      return;
+    }
+    setCalProfundidade(
+      String(dispositivoAtivo.profundidade ?? PROFUNDIDADE_PADRAO)
+    );
+    setFeedbackCalibracao(null);
+  }, [dispositivoAtivo]);
+
+  function validarProfundidade(valor) {
+    const profundidade = Number(valor);
+    if (!Number.isFinite(profundidade)) {
+      return { erro: "Informe um valor numérico válido em centímetros." };
+    }
+    if (profundidade < 10 || profundidade > 380) {
+      return { erro: "A profundidade da caixa deve ficar entre 10 cm e 380 cm." };
+    }
+    return { profundidade: Math.round(profundidade * 10) / 10 };
+  }
+
+  function handleSalvarProfundidade(e) {
+    e.preventDefault();
+    if (!dispositivoAtivo || !onAtualizarProfundidade) return;
+
+    const validacao = validarProfundidade(calProfundidade);
+    if (validacao.erro) {
+      setFeedbackCalibracao({ tipo: "erro", texto: validacao.erro });
+      return;
+    }
+
+    const resultado = onAtualizarProfundidade(
+      dispositivoAtivo.id,
+      validacao.profundidade
+    );
+
+    if (resultado?.enviadoMqtt) {
+      setFeedbackCalibracao({
+        tipo: "ok",
+        texto: `Profundidade (${validacao.profundidade} cm) salva e enviada ao ESP32!`,
+      });
+    } else {
+      setFeedbackCalibracao({
+        tipo: "aviso",
+        texto: "Salvo no navegador. Conecte ao MQTT para sincronizar com o ESP32.",
+      });
+    }
+  }
+
   function handleSubmit(e) {
     e.preventDefault();
     const idLimpo = novoId.trim();
     if (!idLimpo) return;
 
+    const validacao = validarProfundidade(novaProfundidade);
+    const profundidade = validacao.erro
+      ? PROFUNDIDADE_PADRAO
+      : validacao.profundidade;
+
     const nomeLimpo = novoNome.trim() || `Reservatório (${idLimpo})`;
-    onAdicionar({ id: idLimpo, nome: nomeLimpo });
+    onAdicionar({
+      id: idLimpo,
+      nome: nomeLimpo,
+      profundidade,
+    });
     setNovoId("");
     setNovoNome("");
+    setNovaProfundidade(String(PROFUNDIDADE_PADRAO));
   }
 
   return (
@@ -115,6 +191,8 @@ export function DeviceDrawer({
             <div className="device-list">
               {dispositivos.map((dev) => {
                 const conectado = dispositivoAtivo?.id === dev.id;
+                const profDev = dev.profundidade ?? PROFUNDIDADE_PADRAO;
+
                 return (
                   <div
                     key={dev.id}
@@ -126,7 +204,9 @@ export function DeviceDrawer({
                       </span>
                       <div className="device-meta">
                         <strong>{dev.nome}</strong>
-                        <span>ID: {dev.id}</span>
+                        <span>
+                          ID: {dev.id} • {profDev} cm
+                        </span>
                       </div>
                     </div>
 
@@ -169,6 +249,60 @@ export function DeviceDrawer({
           )}
         </section>
 
+        {/* Profundidade da caixa d'água do dispositivo ativo */}
+        {dispositivoAtivo && (
+          <section className="drawer-section">
+            <h3 className="drawer-section-label">Profundidade da Caixa d&apos;Água</h3>
+            <form className="device-form" onSubmit={handleSalvarProfundidade}>
+              <div className="calibration-header">
+                <Ruler size={15} />
+                <span>{dispositivoAtivo.nome}</span>
+              </div>
+
+              <label className="calibration-field">
+                <span>Profundidade total (cm)</span>
+                <input
+                  type="number"
+                  min="10"
+                  max="380"
+                  step="0.5"
+                  value={calProfundidade}
+                  onChange={(e) => setCalProfundidade(e.target.value)}
+                  required
+                />
+              </label>
+
+              <button type="submit" className="btn-device-add">
+                <Save size={15} />
+                <span>Salvar e Enviar ao ESP32</span>
+              </button>
+
+              {feedbackCalibracao && (
+                <p className={`calibration-feedback ${feedbackCalibracao.tipo}`}>
+                  {feedbackCalibracao.tipo === "ok" ? (
+                    <CheckCircle2 size={14} />
+                  ) : (
+                    <AlertCircle size={14} />
+                  )}
+                  <span>{feedbackCalibracao.texto}</span>
+                </p>
+              )}
+
+              {telemetria?.profundidade_cm != null && (
+                <p className="calibration-hw-status">
+                  Confirmado no ESP32: <b>{telemetria.profundidade_cm} cm</b> de
+                  profundidade.
+                </p>
+              )}
+
+              <p className="device-hint">
+                Funciona do protótipo (28 cm) até caixas grandes (até 380 cm). O
+                topo fica fixo em <b>4 cm</b> (limite mínimo do sensor).
+              </p>
+            </form>
+          </section>
+        )}
+
         {/* Cadastro de novo dispositivo por ID */}
         <section className="drawer-section">
           <h3 className="drawer-section-label">Parear Novo Dispositivo</h3>
@@ -186,6 +320,18 @@ export function DeviceDrawer({
               value={novoNome}
               onChange={(e) => setNovoNome(e.target.value)}
             />
+            <label className="calibration-field">
+              <span>Profundidade da caixa (cm)</span>
+              <input
+                type="number"
+                min="10"
+                max="380"
+                step="0.5"
+                value={novaProfundidade}
+                onChange={(e) => setNovaProfundidade(e.target.value)}
+                required
+              />
+            </label>
             <button type="submit" className="btn-device-add">
               <Plus size={16} />
               <span>Cadastrar e Conectar</span>

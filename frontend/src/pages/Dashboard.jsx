@@ -37,21 +37,47 @@ const MQTT_HOST = import.meta.env.VITE_MQTT_HOST || "test.mosquitto.org";
 const RAW_PORT = Number(import.meta.env.VITE_MQTT_PORT) || 8081;
 const PORTA_WEBSOCKETS = RAW_PORT === 8080 ? 8081 : RAW_PORT;
 
+const DISTANCIA_CHEIO_CM = 4; // Fixo: distância mínima estável do sensor (100%)
+const PROFUNDIDADE_PADRAO_CM = 28;
+
 const DISPOSITIVO_PADRAO = {
   id: "projeto/estacao",
   nome: "Estação Principal (Padrão)",
+  profundidade: PROFUNDIDADE_PADRAO_CM,
 };
 
-const DISTANCIA_CHEIO_CM = 3;
-const DISTANCIA_VAZIO_CM = 30;
+function normalizarDispositivo(dev) {
+  if (!dev) return null;
+  const profundidade = Number(dev.profundidade);
+  const profValida =
+    Number.isFinite(profundidade) && profundidade >= 10 && profundidade <= 380
+      ? profundidade
+      : PROFUNDIDADE_PADRAO_CM;
 
-function calcularPercentual(distanciaCm, nivel) {
+  return {
+    ...dev,
+    profundidade: profValida,
+  };
+}
+
+function calcularPercentual(
+  distanciaCm,
+  nivel,
+  profundidade = PROFUNDIDADE_PADRAO_CM
+) {
   const dist = Number(distanciaCm);
-  if (!Number.isFinite(dist) || dist <= 0 || nivel === 0) return 0;
+  const vazio = Number(profundidade);
+  if (
+    !Number.isFinite(dist) ||
+    dist <= 0 ||
+    nivel === 0 ||
+    !Number.isFinite(vazio) ||
+    vazio <= DISTANCIA_CHEIO_CM
+  ) {
+    return 0;
+  }
 
-  const bruto =
-    ((DISTANCIA_VAZIO_CM - dist) / (DISTANCIA_VAZIO_CM - DISTANCIA_CHEIO_CM)) * 100;
-
+  const bruto = ((vazio - dist) / (vazio - DISTANCIA_CHEIO_CM)) * 100;
   return Math.round(Math.min(100, Math.max(0, bruto)));
 }
 
@@ -110,7 +136,9 @@ export default function Dashboard({ usuario, onLogout }) {
   const [dispositivos, setDispositivos] = useState(() => {
     try {
       const salvos = JSON.parse(localStorage.getItem(storageKey));
-      if (Array.isArray(salvos) && salvos.length > 0) return salvos;
+      if (Array.isArray(salvos) && salvos.length > 0) {
+        return salvos.map(normalizarDispositivo);
+      }
     } catch {
       // Ignora erro de parse
     }
@@ -120,7 +148,9 @@ export default function Dashboard({ usuario, onLogout }) {
   const [dispositivoAtivo, setDispositivoAtivo] = useState(() => {
     try {
       const salvos = JSON.parse(localStorage.getItem(storageKey));
-      if (Array.isArray(salvos) && salvos.length > 0) return salvos[0];
+      if (Array.isArray(salvos) && salvos.length > 0) {
+        return normalizarDispositivo(salvos[0]);
+      }
     } catch {
       // Ignora erro de parse
     }
@@ -201,7 +231,8 @@ export default function Dashboard({ usuario, onLogout }) {
 
       const percentCritico = calcularPercentual(
         telemetria?.distancia_cm,
-        telemetria?.nivel
+        telemetria?.nivel,
+        dispositivoAtivo?.profundidade ?? PROFUNDIDADE_PADRAO_CM
       );
 
       dispararNotificacao(
@@ -222,6 +253,7 @@ export default function Dashboard({ usuario, onLogout }) {
       servo_angulo: data.servo_angulo ?? data.servo ?? 0,
       modo_manual: Boolean(data.modo_manual),
       alarme_silenciado: Boolean(data.alarme_silenciado),
+      profundidade_cm: data.profundidade_cm ?? null,
     });
     setUltimaHora(new Date().toLocaleTimeString());
   }, []);
@@ -501,12 +533,38 @@ export default function Dashboard({ usuario, onLogout }) {
     return () => clearInterval(timer);
   }, [carregarHistorico, mqttConectado]);
 
+  // --- ENVIO DE COMANDOS ("MUTE", "SERVO" ou "PROFUNDIDADE:<cm>" VIA MQTT) ---
+  function enviarComandoParaDispositivo(deviceId, cmd) {
+    if (!deviceId) return false;
+
+    const client = mqttClientRef.current;
+    if (!client || !mqttConectado || !client.isConnected()) {
+      return false;
+    }
+
+    try {
+      const msg = new window.Paho.MQTT.Message(cmd);
+      msg.destinationName = getTopicoComandos(deviceId);
+      client.send(msg);
+      return true;
+    } catch (err) {
+      console.error("Erro ao enviar comando via MQTT:", err);
+      return false;
+    }
+  }
+
+  function enviarComando(cmd) {
+    if (!dispositivoAtivo) return false;
+    return enviarComandoParaDispositivo(dispositivoAtivo.id, cmd);
+  }
+
   // --- AÇÕES DA GAVETA DE DISPOSITIVOS ---
   function handleConectarDispositivo(dev) {
+    const devNorm = normalizarDispositivo(dev);
     estavaCriticoRef.current = false;
     setTelemetria(null);
     setHistorico([]);
-    setDispositivoAtivo(dev);
+    setDispositivoAtivo(devNorm);
     setDrawerAberto(false);
   }
 
@@ -518,38 +576,46 @@ export default function Dashboard({ usuario, onLogout }) {
   }
 
   function handleAdicionarDispositivo(novoDev) {
+    const devNorm = normalizarDispositivo(novoDev);
     setDispositivos((prev) => {
-      const existe = prev.some((d) => d.id === novoDev.id);
+      const existe = prev.some((d) => d.id === devNorm.id);
       if (existe) {
-        return prev.map((d) => (d.id === novoDev.id ? novoDev : d));
+        return prev.map((d) => (d.id === devNorm.id ? devNorm : d));
       }
-      return [...prev, novoDev];
+      return [...prev, devNorm];
     });
-    handleConectarDispositivo(novoDev);
+    enviarComandoParaDispositivo(
+      devNorm.id,
+      `PROFUNDIDADE:${devNorm.profundidade}`
+    );
+    handleConectarDispositivo(devNorm);
+  }
+
+  function handleAtualizarProfundidade(deviceId, profundidade) {
+    setDispositivos((prev) =>
+      prev.map((d) =>
+        d.id === deviceId ? normalizarDispositivo({ ...d, profundidade }) : d
+      )
+    );
+
+    if (dispositivoAtivo?.id === deviceId) {
+      setDispositivoAtivo((prev) =>
+        prev ? normalizarDispositivo({ ...prev, profundidade }) : prev
+      );
+    }
+
+    const enviadoMqtt = enviarComandoParaDispositivo(
+      deviceId,
+      `PROFUNDIDADE:${profundidade}`
+    );
+
+    return { enviadoMqtt };
   }
 
   function handleRemoverDispositivo(id) {
     setDispositivos((prev) => prev.filter((d) => d.id !== id));
     if (dispositivoAtivo?.id === id) {
       handleDesconectarDispositivo();
-    }
-  }
-
-  // --- ENVIO DE COMANDOS ("MUTE" ou "SERVO" EXCLUSIVAMENTE VIA MQTT) ---
-  function enviarComando(cmd) {
-    if (!dispositivoAtivo) return;
-
-    const client = mqttClientRef.current;
-    if (!client || !mqttConectado || !client.isConnected()) {
-      return;
-    }
-
-    try {
-      const msg = new window.Paho.MQTT.Message(cmd);
-      msg.destinationName = getTopicoComandos(dispositivoAtivo.id);
-      client.send(msg);
-    } catch (err) {
-      console.error("Erro ao enviar comando via MQTT:", err);
     }
   }
 
@@ -572,13 +638,20 @@ export default function Dashboard({ usuario, onLogout }) {
     }
   }
 
+  const profundidadeAtiva =
+    dispositivoAtivo?.profundidade ?? PROFUNDIDADE_PADRAO_CM;
+
   let percent = 0;
   let NivelIcon = HelpCircle;
   let nivelTexto = "Dispositivo Desconectado";
   let nivelClasse = "level-badge level-0";
 
   if (telemetria) {
-    percent = calcularPercentual(telemetria.distancia_cm, telemetria.nivel);
+    percent = calcularPercentual(
+      telemetria.distancia_cm,
+      telemetria.nivel,
+      profundidadeAtiva
+    );
 
     if (telemetria.nivel === 1) {
       NivelIcon = CheckCircle2;
@@ -613,9 +686,11 @@ export default function Dashboard({ usuario, onLogout }) {
         onDesconectar={handleDesconectarDispositivo}
         onAdicionar={handleAdicionarDispositivo}
         onRemover={handleRemoverDispositivo}
+        onAtualizarProfundidade={handleAtualizarProfundidade}
         mqttConectado={mqttConectado}
         servidorAtivo={servidorAtivo}
         ultimaHora={ultimaHora}
+        telemetria={telemetria}
       />
 
       {/* HEADER ÚNICO COMPARTILHADO */}
@@ -792,6 +867,7 @@ export default function Dashboard({ usuario, onLogout }) {
               <li><RefreshCw size={15} className="icon-fixed" /><span>Atualização da tela</span><b>2 s</b></li>
               <li><Ruler size={15} className="icon-fixed" /><span>Leitura serial</span><b>500 ms</b></li>
               <li><Sun size={15} className="icon-fixed" /><span>Tampa aberta acima de</span><b>LDR 200</b></li>
+              <li><Ruler size={15} className="icon-fixed" /><span>Profundidade da caixa</span><b>{profundidadeAtiva} cm</b></li>
               <li><BarChart3 size={15} className="icon-fixed" /><span>Capacidade estimada</span><b>{telemetria ? `${percent}%` : "0%"}</b></li>
             </ul>
             <p className="ops-rule">

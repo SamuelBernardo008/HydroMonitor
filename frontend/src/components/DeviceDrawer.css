@@ -359,6 +359,84 @@ line-height: 1.4;
 color: #9ecbff;
 }
 
+
+/* Calibração de profundidade da caixa */
+.calibration-header {
+display: flex;
+align-items: center;
+gap: 0.45rem;
+font-size: 0.82rem;
+font-weight: 700;
+color: #00f5d4;
+}
+
+.calibration-grid {
+display: grid;
+grid-template-columns: 1fr 1fr;
+gap: 0.55rem;
+}
+
+.calibration-field {
+display: flex;
+flex-direction: column;
+gap: 0.3rem;
+}
+
+.calibration-field span {
+font-size: 0.72rem;
+font-weight: 600;
+color: #9ecbff;
+}
+
+.calibration-feedback {
+margin: 0;
+display: flex;
+align-items: center;
+gap: 0.45rem;
+padding: 0.55rem 0.7rem;
+border-radius: 10px;
+font-size: 0.75rem;
+font-weight: 600;
+line-height: 1.35;
+}
+
+.calibration-feedback svg {
+flex-shrink: 0;
+}
+
+.calibration-feedback.ok {
+background: rgba(0, 245, 212, 0.16);
+border: 1px solid rgba(0, 245, 212, 0.55);
+color: #9effef;
+}
+
+.calibration-feedback.aviso {
+background: rgba(245, 158, 11, 0.22);
+border: 1px solid rgba(251, 191, 36, 0.75);
+color: #fde047;
+}
+
+.calibration-feedback.erro {
+background: rgba(255, 46, 147, 0.2);
+border: 1px solid rgba(255, 115, 182, 0.75);
+color: #ffd1e6;
+}
+
+.calibration-hw-status {
+margin: 0;
+padding: 0.45rem 0.65rem;
+border-radius: 10px;
+font-size: 0.74rem;
+background: rgba(0, 245, 212, 0.1);
+border: 1px solid rgba(0, 245, 212, 0.3);
+color: #d6ecff;
+}
+
+.calibration-hw-status b {
+font-family: "JetBrains Mono", monospace;
+color: #00f5d4;
+}
+
 /* =========================================================
 ISOLAMENTO COMPLETO PARA ESCURO, CLARO, CONTRASTE E CONFORTO
 (Mantém o Azul Oceano como padrão 100% idêntico ao original acima)
@@ -574,6 +652,64 @@ color: var(--ok-text);
 [data-theme="light"] .drawer-status-pill.bad,
 [data-theme="contrast"] .drawer-status-pill.bad,
 [data-theme="comfort"] .drawer-status-pill.bad {
+background: var(--danger-bg);
+border-color: var(--danger-border);
+color: var(--danger-text);
+}
+[data-theme="dark"] .calibration-header,
+[data-theme="light"] .calibration-header,
+[data-theme="contrast"] .calibration-header,
+[data-theme="comfort"] .calibration-header,
+[data-theme="dark"] .calibration-hw-status b,
+[data-theme="light"] .calibration-hw-status b,
+[data-theme="contrast"] .calibration-hw-status b,
+[data-theme="comfort"] .calibration-hw-status b {
+color: var(--accent-primary);
+}
+
+[data-theme="dark"] .calibration-field span,
+[data-theme="light"] .calibration-field span,
+[data-theme="contrast"] .calibration-field span,
+[data-theme="comfort"] .calibration-field span {
+color: var(--text-secondary);
+}
+
+[data-theme="dark"] .calibration-hw-status,
+[data-theme="light"] .calibration-hw-status,
+[data-theme="contrast"] .calibration-hw-status,
+[data-theme="comfort"] .calibration-hw-status {
+background: var(--menu-bg);
+border-color: var(--subcard-border);
+color: var(--text-secondary);
+}
+
+[data-theme="dark"] .calibration-feedback.ok,
+[data-theme="light"] .calibration-feedback.ok,
+[data-theme="contrast"] .calibration-feedback.ok,
+[data-theme="comfort"] .calibration-feedback.ok {
+background: var(--ok-bg);
+border-color: var(--ok-border);
+color: var(--ok-text);
+}
+
+[data-theme="dark"] .calibration-feedback.aviso,
+[data-theme="contrast"] .calibration-feedback.aviso,
+[data-theme="comfort"] .calibration-feedback.aviso {
+background: var(--mid-bg);
+border-color: var(--mid-border);
+color: var(--mid-text);
+}
+
+[data-theme="light"] .calibration-feedback.aviso {
+background: #fef3c7;
+border-color: #f59e0b;
+color: #92400e;
+}
+
+[data-theme="dark"] .calibration-feedback.erro,
+[data-theme="light"] .calibration-feedback.erro,
+[data-theme="contrast"] .calibration-feedback.erro,
+[data-theme="comfort"] .calibration-feedback.erro {
 background: var(--danger-bg);
 border-color: var(--danger-border);
 color: var(--danger-text);
