@@ -152,6 +152,8 @@ export default function Dashboard({ usuario, onLogout }) {
 
       const opcoes = {
         body: corpo,
+        icon: `${window.location.origin}/logo-hydromonitor.png?v=2`,
+        badge: `${window.location.origin}/logo-hydromonitor.png?v=2`,
         tag: "hydromonitor-nivel-critico",
         renotify: true,
         requireInteraction: true,
@@ -185,7 +187,7 @@ export default function Dashboard({ usuario, onLogout }) {
           : "";
 
       dispararNotificacao(
-        "⚠️ Nível de água CRÍTICO — HydroMonitor",
+        "Nível de água CRÍTICO",
         `${nomeEstacao} atingiu nível crítico (15%)${distancia}. Verifique o reservatório.`
       );
     }
