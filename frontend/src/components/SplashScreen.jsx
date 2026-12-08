@@ -1,20 +1,61 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Droplets, X } from "lucide-react";
 import "./SplashScreen.css";
 
+const SUFIXOS_TITULO = ["SYSTEM", "SAVER", "MONITOR"];
+const SPLASH_STORAGE_KEY = "hm_splash_visto";
+
 export default function SplashScreen({ onFinish, duracaoMs = 3500 }) {
+  const [jaExibida] = useState(() => {
+    try {
+      return sessionStorage.getItem(SPLASH_STORAGE_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+
   const [saindo, setSaindo] = useState(false);
   const [modalLegal, setModalLegal] = useState(null); // "privacidade" | "termos" | null
+  const [larguras, setLarguras] = useState(null);
+  const itemRefs = useRef([]);
+
+  useLayoutEffect(() => {
+    if (!jaExibida) return;
+    onFinish?.();
+  }, [jaExibida, onFinish]);
 
   useEffect(() => {
-    // Pausa o redirecionamento automático se o usuário abrir Privacidade ou Termos
-    if (modalLegal) return;
+    if (jaExibida) return;
+
+    function medirLarguras() {
+      const medidas = itemRefs.current.map((el) =>
+        el ? Math.ceil(el.getBoundingClientRect().width) : 0
+      );
+      if (medidas.every((w) => w > 0)) {
+        setLarguras(medidas);
+      }
+    }
+
+    medirLarguras();
+    document.fonts?.ready?.then(medirLarguras);
+    window.addEventListener("resize", medirLarguras);
+
+    return () => window.removeEventListener("resize", medirLarguras);
+  }, [jaExibida]);
+
+  useEffect(() => {
+    if (jaExibida || modalLegal) return;
 
     const fadeTimer = setTimeout(() => {
       setSaindo(true);
     }, Math.max(0, duracaoMs - 450));
 
     const finishTimer = setTimeout(() => {
+      try {
+        sessionStorage.setItem(SPLASH_STORAGE_KEY, "1");
+      } catch {
+        // Ignora bloqueio de storage em modo privado restrito
+      }
       onFinish?.();
     }, duracaoMs);
 
@@ -22,7 +63,21 @@ export default function SplashScreen({ onFinish, duracaoMs = 3500 }) {
       clearTimeout(fadeTimer);
       clearTimeout(finishTimer);
     };
-  }, [duracaoMs, onFinish, modalLegal]);
+  }, [jaExibida, duracaoMs, onFinish, modalLegal]);
+
+  if (jaExibida) return null;
+
+  const estiloMascara = {
+    animationDuration: `${duracaoMs}ms`,
+    animationPlayState: modalLegal ? "paused" : "running",
+    ...(larguras
+      ? {
+          "--w0": `${larguras[0]}px`,
+          "--w1": `${larguras[1]}px`,
+          "--w2": `${larguras[2]}px`,
+        }
+      : {}),
+  };
 
   return (
     <div className={`splash-screen ${saindo ? "splash-exit" : ""}`}>
@@ -35,8 +90,33 @@ export default function SplashScreen({ onFinish, duracaoMs = 3500 }) {
           <Droplets size={44} strokeWidth={2.2} />
         </div>
 
-        <h1 className="splash-title">
-          HYDRO<span>MONITOR</span>
+        <h1 className="splash-title splash-title--split" aria-label="HYDROMONITOR">
+          <span className="splash-prefix">HYDRO</span>
+          <span
+            className="splash-suffix-mask"
+            style={estiloMascara}
+            aria-hidden="true"
+          >
+            <span
+              className="splash-suffix-track"
+              style={{
+                animationDuration: `${duracaoMs}ms`,
+                animationPlayState: modalLegal ? "paused" : "running",
+              }}
+            >
+              {SUFIXOS_TITULO.map((sufixo, index) => (
+                <span
+                  key={sufixo}
+                  ref={(el) => {
+                    itemRefs.current[index] = el;
+                  }}
+                  className="splash-suffix-item"
+                >
+                  {sufixo}
+                </span>
+              ))}
+            </span>
+          </span>
         </h1>
 
         <p className="splash-subtitle">

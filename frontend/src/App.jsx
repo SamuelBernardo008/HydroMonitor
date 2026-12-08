@@ -1,25 +1,38 @@
-import { useState, useEffect } from "react";
+import { useState, useCallback } from "react";
 import SplashScreen from "./components/SplashScreen";
 import Auth from "./pages/Auth";
 import Dashboard from "./pages/Dashboard";
 
+const SPLASH_STORAGE_KEY = "hm_splash_visto";
+
 export default function App() {
-  const [usuario, setUsuario] = useState(null);
-  const [mostrandoSplash, setMostrandoSplash] = useState(() => {
-    // Se já existir sessão salva, pula a splash e vai direto pro Dashboard
-    const token = localStorage.getItem("hydrosystem_token");
-    const savedUser = localStorage.getItem("hydrosystem_user");
-    return !(token && savedUser);
+  // Recupera a sessão salva imediatamente para evitar piscar a tela de login ao atualizar
+  const [usuario, setUsuario] = useState(() => {
+    try {
+      const token = localStorage.getItem("hydrosystem_token");
+      const savedUser = localStorage.getItem("hydrosystem_user");
+      return token && savedUser ? JSON.parse(savedUser) : null;
+    } catch {
+      return null;
+    }
   });
 
-  // Recupera a sessão salva caso o usuário recarregue a página
-  useEffect(() => {
-    const token = localStorage.getItem("hydrosystem_token");
-    const savedUser = localStorage.getItem("hydrosystem_user");
-
-    if (token && savedUser) {
-      setUsuario(JSON.parse(savedUser));
+  // Exibe a splash screen apenas na primeira entrada da sessão
+  const [mostrandoSplash, setMostrandoSplash] = useState(() => {
+    try {
+      return sessionStorage.getItem(SPLASH_STORAGE_KEY) !== "1";
+    } catch {
+      return true;
     }
+  });
+
+  const handleFinishSplash = useCallback(() => {
+    try {
+      sessionStorage.setItem(SPLASH_STORAGE_KEY, "1");
+    } catch {
+      // Ignora bloqueio de storage em modo privado restrito
+    }
+    setMostrandoSplash(false);
   }, []);
 
   // Limpa a sessão e volta para a tela de login
@@ -29,12 +42,12 @@ export default function App() {
     setUsuario(null);
   }
 
-  // Tela inicial com degradê e logo HydroMonitor antes do login
-  if (mostrandoSplash && !usuario) {
+  // Tela inicial com degradê e logo HydroMonitor apenas na primeira abertura
+  if (mostrandoSplash) {
     return (
       <SplashScreen
         duracaoMs={3500}
-        onFinish={() => setMostrandoSplash(false)}
+        onFinish={handleFinishSplash}
       />
     );
   }
