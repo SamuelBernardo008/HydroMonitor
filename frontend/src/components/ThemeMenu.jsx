@@ -13,7 +13,7 @@ import {
   RotateCcw,
 } from "lucide-react";
 
-export function ThemeMenu({ theme, setTheme }) {
+export function ThemeMenu({ theme, setTheme, align = "right" }) {
   const [open, setOpen] = useState(false);
   const [screenWidth, setScreenWidth] = useState(() =>
     typeof window !== "undefined" ? window.innerWidth : 1280
@@ -145,35 +145,58 @@ export function ThemeMenu({ theme, setTheme }) {
 
   const isTablet = screenWidth <= 900;
   const isMobile = screenWidth <= 640;
+  const isLeft = align === "left";
 
   const wrapperStyle = {
     position: "relative",
     zIndex: 1000,
     display: "flex",
     alignItems: "center",
+    ...(isLeft ? { width: "100%" } : {}),
   };
 
-  const triggerStyle = isTablet
-    ? {
-        padding: isMobile ? "6px 9px" : "7px 12px",
-        fontSize: isMobile ? "0.78rem" : "0.82rem",
-        gap: "5px",
-      }
-    : {};
+  const anchorStyle = {
+    position: "relative",
+    ...(isLeft ? { width: "100%" } : {}),
+  };
+
+  const triggerStyle = {
+    ...(isTablet
+      ? {
+          padding: isMobile ? "6px 9px" : "7px 12px",
+          fontSize: isMobile ? "0.78rem" : "0.82rem",
+          gap: "5px",
+        }
+      : {}),
+    ...(isLeft
+      ? {
+          width: "100%",
+          justifyContent: "space-between",
+        }
+      : {}),
+  };
 
   const dropdownStyle = {
     position: "absolute",
     top: "calc(100% + 10px)",
-    right: 0,
-    left: "auto",
-    width: "290px",
+    ...(isLeft
+      ? {
+          left: 0,
+          right: "auto",
+          width: "100%",
+        }
+      : {
+          right: 0,
+          left: "auto",
+          width: "290px",
+        }),
     maxWidth: "calc(100vw - 24px)",
     zIndex: 1001,
   };
 
   return (
     <div className="theme-menu-wrapper" style={wrapperStyle} ref={menuRef}>
-      <div className="theme-dropdown-anchor" style={{ position: "relative" }}>
+      <div className="theme-dropdown-anchor" style={anchorStyle}>
         <button
           type="button"
           className="theme-menu-trigger"
@@ -182,8 +205,10 @@ export function ThemeMenu({ theme, setTheme }) {
           aria-expanded={open}
           aria-label="Abrir menu de aparência e acessibilidade"
         >
-          <Palette size={17} />
-          <span>Aparência</span>
+          <span style={{ display: "inline-flex", alignItems: "center", gap: "7px" }}>
+            <Palette size={17} />
+            <span>Aparência</span>
+          </span>
           {open ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
         </button>
 

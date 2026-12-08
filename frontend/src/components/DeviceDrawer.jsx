@@ -16,6 +16,7 @@ import {
   CheckCircle2,
   AlertCircle,
 } from "lucide-react";
+import { ThemeMenu } from "./ThemeMenu";
 import "./DeviceDrawer.css";
 
 const PROFUNDIDADE_PADRAO = 28;
@@ -34,6 +35,8 @@ export function DeviceDrawer({
   servidorAtivo,
   ultimaHora,
   telemetria,
+  theme,
+  setTheme,
 }) {
   const [novoId, setNovoId] = useState("");
   const [novoNome, setNovoNome] = useState("");
@@ -156,8 +159,8 @@ export function DeviceDrawer({
               <Radio size={20} />
             </span>
             <div>
-              <h2>Dispositivos</h2>
-              <p>Gerenciar conexão e reservatórios</p>
+              <h2>Menu & Dispositivos</h2>
+              <p>Conexão, aparência e reservatórios</p>
             </div>
           </div>
 
@@ -187,6 +190,14 @@ export function DeviceDrawer({
               <Clock size={14} />
               <b>{ultimaHora}</b>
             </span>
+          </div>
+        </section>
+
+        {/* Aparência (renderiza seu ThemeMenu original com Padrão + demais temas) */}
+        <section className="drawer-section">
+          <h3 className="drawer-section-label">Aparência do Painel</h3>
+          <div className="drawer-theme-wrapper">
+            <ThemeMenu theme={theme} setTheme={setTheme} />
           </div>
         </section>
 

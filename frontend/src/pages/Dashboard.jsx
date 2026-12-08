@@ -25,10 +25,11 @@ import {
   Menu,
   Radio,
   LayoutDashboard,
+  ChevronDown,
+  Cpu,
 } from "lucide-react";
 import "../themes.css";
 import "./Dashboard.css";
-import { ThemeMenu } from "../components/ThemeMenu";
 import MapaSaoPaulo3D from "../components/MapaSaoPaulo3D";
 import { DeviceDrawer } from "../components/DeviceDrawer";
 
@@ -127,6 +128,7 @@ export default function Dashboard({ usuario, onLogout }) {
   const [dispositivoAtivo, setDispositivoAtivo] = useState(null);
 
   const [drawerAberto, setDrawerAberto] = useState(false);
+  const [menuUsuarioAberto, setMenuUsuarioAberto] = useState(false);
   const [telemetria, setTelemetria] = useState(null);
   const [historico, setHistorico] = useState([]);
   const [mqttConectado, setMqttConectado] = useState(false);
@@ -142,6 +144,47 @@ export default function Dashboard({ usuario, onLogout }) {
   const mqttClientRef = useRef(null);
   const topicoInscritoRef = useRef(null);
   const estavaCriticoRef = useRef(false);
+  const userMenuRef = useRef(null);
+  const userHoverTimeoutRef = useRef(null);
+
+  // --- FECHA O MENU DO USUÁRIO AO CLICAR FORA OU PRESSIONAR ESC ---
+  useEffect(() => {
+    function handleClickFora(e) {
+      if (userMenuRef.current && !userMenuRef.current.contains(e.target)) {
+        setMenuUsuarioAberto(false);
+      }
+    }
+
+    function handleEsc(e) {
+      if (e.key === "Escape") {
+        setMenuUsuarioAberto(false);
+      }
+    }
+
+    document.addEventListener("mousedown", handleClickFora);
+    window.addEventListener("keydown", handleEsc);
+    return () => {
+      document.removeEventListener("mousedown", handleClickFora);
+      window.removeEventListener("keydown", handleEsc);
+      if (userHoverTimeoutRef.current) {
+        clearTimeout(userHoverTimeoutRef.current);
+      }
+    };
+  }, []);
+
+  function abrirMenuUsuarioHover() {
+    if (userHoverTimeoutRef.current) {
+      clearTimeout(userHoverTimeoutRef.current);
+      userHoverTimeoutRef.current = null;
+    }
+    setMenuUsuarioAberto(true);
+  }
+
+  function fecharMenuUsuarioHover() {
+    userHoverTimeoutRef.current = setTimeout(() => {
+      setMenuUsuarioAberto(false);
+    }, 150);
+  }
 
   // --- CARREGA OS DISPOSITIVOS DA CONTA DO USUÁRIO NO BANCO (SQLITE) ---
   const carregarDispositivosUsuario = useCallback(async () => {
@@ -774,6 +817,14 @@ export default function Dashboard({ usuario, onLogout }) {
 
   const registrosRecentesPrimeiro = [...historico].reverse();
 
+  const nomeCompleto = (usuario?.nome || "Usuário").trim();
+  const partesNome = nomeCompleto.split(/\s+/);
+  const primeiroNome = partesNome[0];
+  const iniciais =
+    partesNome.length > 1
+      ? `${partesNome[0][0]}${partesNome[partesNome.length - 1][0]}`.toUpperCase()
+      : primeiroNome.slice(0, 2).toUpperCase();
+
   return (
     <div className="app-shell">
       <DeviceDrawer
@@ -790,6 +841,8 @@ export default function Dashboard({ usuario, onLogout }) {
         servidorAtivo={servidorAtivo}
         ultimaHora={ultimaHora}
         telemetria={telemetria}
+        theme={theme}
+        setTheme={setTheme}
       />
 
       {/* HEADER ÚNICO COMPARTILHADO */}
@@ -799,8 +852,8 @@ export default function Dashboard({ usuario, onLogout }) {
             type="button"
             className="btn-drawer-trigger"
             onClick={() => setDrawerAberto(true)}
-            aria-label="Abrir menu de dispositivos"
-            title="Dispositivos e status"
+            aria-label="Abrir menu lateral"
+            title="Dispositivos e aparência"
           >
             <Menu size={20} />
           </button>
@@ -819,8 +872,6 @@ export default function Dashboard({ usuario, onLogout }) {
         </div>
 
         <div className="header-right">
-          <ThemeMenu theme={theme} setTheme={setTheme} />
-
           {paginaAtual === "dashboard" ? (
             <button
               type="button"
@@ -841,14 +892,88 @@ export default function Dashboard({ usuario, onLogout }) {
             </button>
           )}
 
-          <span className="user-badge">
-            Usuário: <strong>{usuario?.nome || "Usuário"}</strong>
-          </span>
+          {/* Saudação estilo Shopee com menu suspenso ao passar o mouse ou clicar */}
+          <div
+            ref={userMenuRef}
+            className="user-menu-wrapper"
+            onMouseEnter={abrirMenuUsuarioHover}
+            onMouseLeave={fecharMenuUsuarioHover}
+          >
+            <button
+              type="button"
+              className={`user-greeting-trigger ${menuUsuarioAberto ? "open" : ""}`}
+              onClick={() => setMenuUsuarioAberto((prev) => !prev)}
+              aria-expanded={menuUsuarioAberto}
+              aria-haspopup="menu"
+            >
+              <span className="user-avatar-circle">{iniciais}</span>
+              <span className="user-greeting-text">
+                Olá, <strong>{primeiroNome}</strong>
+              </span>
+              <ChevronDown size={15} className="user-greeting-chevron" />
+            </button>
 
-          <button type="button" className="btn-logout" onClick={onLogout}>
-            <LogOut size={15} />
-            <span>Sair</span>
-          </button>
+            {menuUsuarioAberto && (
+              <div className="user-dropdown" role="menu">
+                <div className="user-dropdown-header">
+                  <strong>{nomeCompleto}</strong>
+                  {usuario?.email && <span>{usuario.email}</span>}
+                </div>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="user-dropdown-item"
+                  onClick={() => {
+                    setMenuUsuarioAberto(false);
+                    setDrawerAberto(true);
+                  }}
+                >
+                  <Cpu size={15} />
+                  <span>Meus Dispositivos</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="user-dropdown-item"
+                  onClick={() => {
+                    setMenuUsuarioAberto(false);
+                    setPaginaAtual((prev) =>
+                      prev === "dashboard" ? "mapa-sp" : "dashboard"
+                    );
+                  }}
+                >
+                  {paginaAtual === "dashboard" ? (
+                    <>
+                      <MapPin size={15} />
+                      <span>Mapa SP & API Pública</span>
+                    </>
+                  ) : (
+                    <>
+                      <LayoutDashboard size={15} />
+                      <span>Painel Principal</span>
+                    </>
+                  )}
+                </button>
+
+                <div className="user-dropdown-divider" />
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="user-dropdown-item danger"
+                  onClick={() => {
+                    setMenuUsuarioAberto(false);
+                    onLogout();
+                  }}
+                >
+                  <LogOut size={15} />
+                  <span>Sair da conta</span>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </header>
 

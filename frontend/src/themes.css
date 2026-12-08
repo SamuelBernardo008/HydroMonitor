@@ -398,6 +398,24 @@ textarea {
   z-index: 1001;
 }
 
+/* Ajuste automático quando estiver dentro do menu lateral esquerdo */
+.drawer-theme-wrapper .theme-menu-wrapper,
+.drawer-theme-wrapper .theme-dropdown-anchor {
+  width: 100% !important;
+}
+
+.drawer-theme-wrapper .theme-menu-trigger {
+  width: 100% !important;
+  justify-content: space-between !important;
+}
+
+.drawer-theme-wrapper .theme-menu-dropdown {
+  left: 0 !important;
+  right: auto !important;
+  width: 100% !important;
+  max-width: 100% !important;
+}
+
 .theme-menu-title {
   font-size: 0.72rem;
   text-transform: uppercase;
