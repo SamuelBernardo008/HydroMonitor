@@ -498,17 +498,17 @@ export default function Dashboard({ usuario, onLogout }) {
     if (telemetria.nivel === 1) {
       percent = 90;
       NivelIcon = CheckCircle2;
-      nivelTexto = "Nível CHEIO (LED Verde)";
+      nivelTexto = "Nível CHEIO";
       nivelClasse = "level-badge level-1";
     } else if (telemetria.nivel === 2) {
       percent = 50;
       NivelIcon = AlertCircle;
-      nivelTexto = "Nível MÉDIO (LED Amarelo)";
+      nivelTexto = "Nível MÉDIO";
       nivelClasse = "level-badge level-2";
     } else if (telemetria.nivel === 3) {
       percent = 15;
       NivelIcon = XCircle;
-      nivelTexto = "Nível CRÍTICO (LED Vermelho)";
+      nivelTexto = "Nível CRÍTICO";
       nivelClasse = "level-badge level-3";
     } else {
       percent = 0;
@@ -517,6 +517,8 @@ export default function Dashboard({ usuario, onLogout }) {
       nivelClasse = "level-badge level-0";
     }
   }
+
+  const registrosRecentesPrimeiro = [...historico].reverse();
 
   return (
     <div className="app-shell">
@@ -743,13 +745,13 @@ export default function Dashboard({ usuario, onLogout }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {historico.length === 0 ? (
+                  {registrosRecentesPrimeiro.length === 0 ? (
                     <tr>
                       <td colSpan="5">Nenhuma leitura registrada ainda.</td>
                     </tr>
                   ) : (
-                    historico.map((row, index) => (
-                      <tr key={row.id ?? index}>
+                    registrosRecentesPrimeiro.map((row, index) => (
+                      <tr key={row.id ?? `${row.timestamp}-${index}`}>
                         <td>{row.timestamp}</td>
                         <td>{row.distancia_cm ?? row.distancia} cm</td>
                         <td>{row.luz}</td>

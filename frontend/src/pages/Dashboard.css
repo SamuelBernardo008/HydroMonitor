@@ -304,18 +304,20 @@ font-size: 1.35rem;
 font-weight: 700;
 }
 
-/* Hero: Reservatório */
+/* Hero: Reservatório (tamanho original preservado) */
 .hero {
 grid-column: span 4;
 display: flex;
 flex-direction: column;
 align-items: center;
 justify-content: space-between;
-gap: 1.1rem;
+gap: 1.15rem;
 }
 
 .alert-banner,
 .level-badge {
+position: relative;
+z-index: 6;
 width: 100%;
 display: flex;
 align-items: center;
@@ -343,9 +345,10 @@ color: #9effef;
 
 .alert-warn,
 .level-2 {
-background: rgba(250, 204, 21, 0.2);
-border: 1px solid rgba(250, 204, 21, 0.75);
-color: #fef08a;
+background: rgba(245, 158, 11, 0.28);
+border: 1px solid rgba(251, 191, 36, 0.9);
+color: #fde047;
+box-shadow: 0 0 16px rgba(245, 158, 11, 0.2);
 }
 
 .level-3 {
@@ -354,17 +357,24 @@ border: 1px solid rgba(255, 46, 147, 0.85);
 color: #ffd1e6;
 }
 
-/* Tanque de água */
+/* Tanque de água (soma padding-top + height = 239px para manter altura fixa do card) */
 .tank-wrapper {
 position: relative;
 width: 185px;
-padding-top: 18px;
+padding-top: 14px;
 display: flex;
 flex-direction: column;
 align-items: center;
+transition: padding-top 0.45s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.tank-wrapper:has(.tank-lid.open) {
+padding-top: 46px;
 }
 
 .tank-lid {
+position: relative;
+z-index: 4;
 width: 165px;
 height: 14px;
 border-radius: 999px 999px 4px 4px;
@@ -392,8 +402,9 @@ transform: rotate(-22deg) translateY(-6px);
 
 .tank-container {
 position: relative;
+z-index: 1;
 width: 170px;
-height: 215px;
+height: 225px;
 border-radius: 18px 18px 26px 26px;
 background: rgba(2, 14, 38, 0.72);
 border: 2px solid rgba(186, 230, 253, 0.65);
@@ -404,6 +415,11 @@ overflow: hidden;
 display: flex;
 align-items: center;
 justify-content: center;
+transition: height 0.45s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.tank-wrapper:has(.tank-lid.open) .tank-container {
+height: 193px;
 }
 
 .tank-water {
@@ -434,6 +450,7 @@ display: grid;
 grid-template-columns: 1fr 1fr;
 gap: 0.75rem;
 width: 100%;
+margin-top: 0.35rem;
 }
 
 .btn {
@@ -489,6 +506,44 @@ margin-bottom: 1rem;
 
 .chart-header h2 {
 margin: 0;
+}
+
+.chart-controls {
+display: flex;
+flex-wrap: wrap;
+align-items: center;
+gap: 0.55rem;
+}
+
+.chart-period-group {
+display: inline-flex;
+align-items: center;
+padding: 3px;
+border-radius: 999px;
+background: rgba(3, 20, 56, 0.55);
+border: 1px solid rgba(255, 255, 255, 0.18);
+}
+
+.chart-period-btn {
+border: none;
+background: transparent;
+color: #cfe6ff;
+font-family: "JetBrains Mono", monospace;
+font-size: 0.75rem;
+font-weight: 700;
+padding: 0.3rem 0.65rem;
+border-radius: 999px;
+cursor: pointer;
+transition: all 0.18s ease;
+}
+
+.chart-period-btn:hover {
+color: #ffffff;
+}
+
+.chart-period-btn.active {
+background: #00f5d4;
+color: #03152e;
 }
 
 .active-device-pill {
@@ -625,7 +680,8 @@ cursor: not-allowed;
 
 .table-wrapper {
 flex: 1;
-max-height: 270px;
+min-height: 320px;
+max-height: 360px;
 overflow-y: auto;
 border-radius: 14px;
 border: 1px solid rgba(255, 255, 255, 0.12);
@@ -843,6 +899,37 @@ border-color: var(--danger-border);
 color: var(--danger-text);
 }
 
+/* Filtros de período do gráfico nos temas */
+[data-theme="dark"] .chart-period-group,
+[data-theme="light"] .chart-period-group,
+[data-theme="contrast"] .chart-period-group,
+[data-theme="comfort"] .chart-period-group {
+background: var(--subcard-bg);
+border-color: var(--subcard-border);
+}
+
+[data-theme="dark"] .chart-period-btn,
+[data-theme="light"] .chart-period-btn,
+[data-theme="contrast"] .chart-period-btn,
+[data-theme="comfort"] .chart-period-btn {
+color: var(--text-secondary);
+}
+
+[data-theme="dark"] .chart-period-btn:hover,
+[data-theme="light"] .chart-period-btn:hover,
+[data-theme="contrast"] .chart-period-btn:hover,
+[data-theme="comfort"] .chart-period-btn:hover {
+color: var(--text-primary);
+}
+
+[data-theme="dark"] .chart-period-btn.active,
+[data-theme="light"] .chart-period-btn.active,
+[data-theme="contrast"] .chart-period-btn.active,
+[data-theme="comfort"] .chart-period-btn.active {
+background: var(--accent-primary);
+color: var(--menu-bg);
+}
+
 /* Pílula de dispositivo conectado */
 [data-theme="dark"] .active-device-pill,
 [data-theme="light"] .active-device-pill,
@@ -885,16 +972,21 @@ color: var(--ok-text);
 }
 
 [data-theme="dark"] .alert-warn,
-[data-theme="light"] .alert-warn,
-[data-theme="contrast"] .alert-warn,
-[data-theme="comfort"] .alert-warn,
 [data-theme="dark"] .level-2,
-[data-theme="light"] .level-2,
+[data-theme="contrast"] .alert-warn,
 [data-theme="contrast"] .level-2,
+[data-theme="comfort"] .alert-warn,
 [data-theme="comfort"] .level-2 {
 background: var(--mid-bg);
 border-color: var(--mid-border);
 color: var(--mid-text);
+}
+
+[data-theme="light"] .alert-warn,
+[data-theme="light"] .level-2 {
+background: #fef3c7;
+border-color: #f59e0b;
+color: #92400e;
 }
 
 [data-theme="dark"] .level-3,
