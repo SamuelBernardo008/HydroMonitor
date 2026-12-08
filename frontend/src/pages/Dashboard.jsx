@@ -91,6 +91,8 @@ function getTopicoComandos(deviceId) {
 
 export default function Dashboard({ usuario, onLogout }) {
   const storageKey = `hydromonitor_devices_${usuario?.id || usuario?.nome || "default"}`;
+  const notificacaoSuportada =
+    typeof window !== "undefined" && "Notification" in window;
 
   const [dispositivos, setDispositivos] = useState(() => {
     try {
@@ -127,10 +129,69 @@ export default function Dashboard({ usuario, onLogout }) {
   const chartRef = useRef(null);
   const mqttClientRef = useRef(null);
   const topicoInscritoRef = useRef(null);
+  const estavaCriticoRef = useRef(false);
 
   useEffect(() => {
     localStorage.setItem(storageKey, JSON.stringify(dispositivos));
   }, [dispositivos, storageKey]);
+
+  // --- REGISTRA SERVICE WORKER E ABRE O POP-UP NATIVO DO NAVEGADOR ---
+  useEffect(() => {
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    }
+
+    if (notificacaoSuportada && Notification.permission === "default") {
+      Notification.requestPermission().catch(() => {});
+    }
+  }, [notificacaoSuportada]);
+
+  const dispararNotificacao = useCallback(
+    async (titulo, corpo) => {
+      if (!notificacaoSuportada || Notification.permission !== "granted") return;
+
+      const opcoes = {
+        body: corpo,
+        tag: "hydromonitor-nivel-critico",
+        renotify: true,
+        requireInteraction: true,
+        vibrate: [250, 100, 250, 100, 400],
+      };
+
+      try {
+        if ("serviceWorker" in navigator) {
+          const reg = await navigator.serviceWorker.ready;
+          await reg.showNotification(titulo, opcoes);
+          return;
+        }
+      } catch {
+        // Fallback para Notification direta no desktop se o SW não estiver ativo
+      }
+
+      new Notification(titulo, opcoes);
+    },
+    [notificacaoSuportada]
+  );
+
+  // --- DISPARA NOTIFICAÇÃO QUANDO O NÍVEL ENTRA EM CRÍTICO (nivel === 3) ---
+  useEffect(() => {
+    const emNivelCritico = telemetria?.nivel === 3;
+
+    if (emNivelCritico && !estavaCriticoRef.current) {
+      const nomeEstacao = dispositivoAtivo?.nome || "Reservatório";
+      const distancia =
+        telemetria?.distancia_cm != null
+          ? ` • Distância: ${telemetria.distancia_cm} cm`
+          : "";
+
+      dispararNotificacao(
+        "⚠️ Nível de água CRÍTICO — HydroMonitor",
+        `${nomeEstacao} atingiu nível crítico (15%)${distancia}. Verifique o reservatório.`
+      );
+    }
+
+    estavaCriticoRef.current = emNivelCritico;
+  }, [telemetria, dispositivoAtivo, dispararNotificacao]);
 
   const aplicarLeitura = useCallback((data) => {
     if (!data) return;
@@ -422,6 +483,7 @@ export default function Dashboard({ usuario, onLogout }) {
 
   // --- AÇÕES DA GAVETA DE DISPOSITIVOS ---
   function handleConectarDispositivo(dev) {
+    estavaCriticoRef.current = false;
     setTelemetria(null);
     setHistorico([]);
     setDispositivoAtivo(dev);
@@ -429,6 +491,7 @@ export default function Dashboard({ usuario, onLogout }) {
   }
 
   function handleDesconectarDispositivo() {
+    estavaCriticoRef.current = false;
     setDispositivoAtivo(null);
     setTelemetria(null);
     setHistorico([]);

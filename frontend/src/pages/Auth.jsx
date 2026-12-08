@@ -8,6 +8,16 @@ const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5000";
 const GITHUB_CLIENT_ID = import.meta.env.VITE_GITHUB_CLIENT_ID || "";
 const THEME_STORAGE_KEY = "hydrosaver-theme";
 
+function solicitarPermissaoNotificacao() {
+  if (
+    typeof window !== "undefined" &&
+    "Notification" in window &&
+    Notification.permission === "default"
+  ) {
+    Notification.requestPermission().catch(() => {});
+  }
+}
+
 export default function Auth({ onLoginSuccess }) {
   // Modos: "login" | "register" | "forgot" | "reset"
   const [modo, setModo] = useState("login");
@@ -162,6 +172,10 @@ export default function Auth({ onLoginSuccess }) {
         setErro("As senhas não coincidem.");
         return;
       }
+    }
+
+    if (modo === "login") {
+      solicitarPermissaoNotificacao();
     }
 
     setCarregando(true);
@@ -433,7 +447,10 @@ export default function Auth({ onLoginSuccess }) {
               <button
                 type="button"
                 className="btn-social btn-social--google"
-                onClick={() => loginComGoogle()}
+                onClick={() => {
+                  solicitarPermissaoNotificacao();
+                  loginComGoogle();
+                }}
                 disabled={carregando}
               >
                 <svg
