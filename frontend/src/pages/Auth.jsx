@@ -1,11 +1,12 @@
 import { useState, useEffect, useRef } from "react";
-import { Droplets } from "lucide-react";
+import { Droplets, Contrast, X } from "lucide-react";
 import { useGoogleLogin } from "@react-oauth/google";
 import "./Auth.css";
 import "../themes.css";
 
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5000";
 const GITHUB_CLIENT_ID = import.meta.env.VITE_GITHUB_CLIENT_ID || "";
+const THEME_STORAGE_KEY = "hydrosaver-theme";
 
 export default function Auth({ onLoginSuccess }) {
   // Modos: "login" | "register" | "forgot" | "reset"
@@ -19,12 +20,30 @@ export default function Auth({ onLoginSuccess }) {
   const [erro, setErro] = useState("");
   const [sucesso, setSucesso] = useState("");
   const [carregando, setCarregando] = useState(false);
+  const [modalLegal, setModalLegal] = useState(null); // "privacidade" | "termos" | null
+  const [temaAtual, setTemaAtual] = useState(() => {
+    return localStorage.getItem(THEME_STORAGE_KEY) || "dark";
+  });
+  const [temaAnterior, setTemaAnterior] = useState(() => {
+    const salvo = localStorage.getItem(THEME_STORAGE_KEY) || "dark";
+    return salvo === "contrast" ? "ocean" : salvo;
+  });
+
   const githubCodeProcessado = useRef(false);
 
   useEffect(() => {
-    const savedTheme = localStorage.getItem("hydrosaver-theme") || "dark";
-    document.documentElement.setAttribute("data-theme", savedTheme);
-  }, []);
+    document.documentElement.setAttribute("data-theme", temaAtual);
+    localStorage.setItem(THEME_STORAGE_KEY, temaAtual);
+  }, [temaAtual]);
+
+  function alternarAltoContraste() {
+    if (temaAtual === "contrast") {
+      setTemaAtual(temaAnterior || "ocean");
+    } else {
+      setTemaAnterior(temaAtual);
+      setTemaAtual("contrast");
+    }
+  }
 
   // Contagem regressiva de 10 minutos na tela de redefinição
   useEffect(() => {
@@ -244,10 +263,30 @@ export default function Auth({ onLoginSuccess }) {
 
   const minutos = String(Math.floor(tempoRestante / 60)).padStart(2, "0");
   const segundos = String(tempoRestante % 60).padStart(2, "0");
+  const isContrast = temaAtual === "contrast";
 
   return (
     <div className="auth-container">
       <div className="auth-card">
+        <button
+          type="button"
+          className={`auth-contrast-btn ${isContrast ? "is-active" : ""}`}
+          onClick={alternarAltoContraste}
+          aria-label={
+            isContrast
+              ? "Desativar alto contraste"
+              : "Ativar alto contraste"
+          }
+          title={
+            isContrast
+              ? "Desativar alto contraste"
+              : "Alternar para alto contraste"
+          }
+          aria-pressed={isContrast}
+        >
+          <Contrast size={18} />
+        </button>
+
         <div className="auth-header">
           <div className="auth-logo">
             <Droplets size={28} className="header-icon" />
@@ -486,7 +525,84 @@ export default function Auth({ onLoginSuccess }) {
             </>
           )}
         </div>
+
+        <div className="auth-legal-footer">
+          <button
+            type="button"
+            className="auth-legal-link"
+            onClick={() => setModalLegal("privacidade")}
+          >
+            Política de Privacidade
+          </button>
+          <span className="auth-legal-sep" aria-hidden="true">
+            •
+          </span>
+          <button
+            type="button"
+            className="auth-legal-link"
+            onClick={() => setModalLegal("termos")}
+          >
+            Termos de Uso
+          </button>
+        </div>
       </div>
+
+      {modalLegal && (
+        <div
+          className="auth-modal-backdrop"
+          onClick={() => setModalLegal(null)}
+        >
+          <div
+            className="auth-modal-card"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="auth-modal-header">
+              <h2>
+                {modalLegal === "privacidade"
+                  ? "Política de Privacidade"
+                  : "Termos de Uso"}
+              </h2>
+              <button
+                type="button"
+                className="auth-modal-close"
+                onClick={() => setModalLegal(null)}
+                aria-label="Fechar"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="auth-modal-body">
+              {modalLegal === "privacidade" ? (
+                <>
+                  <p>
+                    O <strong>HydroMonitor</strong> coleta apenas os dados
+                    necessários para autenticação (nome e e-mail) e as leituras
+                    de telemetria do reservatório (nível, distância, luminosidade
+                    e estado da válvula).
+                  </p>
+                  <p>
+                    As informações são armazenadas localmente no banco de dados
+                    do sistema e não são compartilhadas com terceiros.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p>
+                    Ao utilizar o <strong>HydroMonitor</strong>, você concorda
+                    em operar os comandos remotos (silenciamento de alarme e
+                    acionamento da válvula) de forma responsável.
+                  </p>
+                  <p>
+                    As regras automáticas de segurança permanecem ativas para
+                    prevenir transbordamento ou operação a seco do reservatório.
+                  </p>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
