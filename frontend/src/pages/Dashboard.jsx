@@ -42,6 +42,19 @@ const DISPOSITIVO_PADRAO = {
   nome: "Estação Principal (Padrão)",
 };
 
+const DISTANCIA_CHEIO_CM = 3;
+const DISTANCIA_VAZIO_CM = 30;
+
+function calcularPercentual(distanciaCm, nivel) {
+  const dist = Number(distanciaCm);
+  if (!Number.isFinite(dist) || dist <= 0 || nivel === 0) return 0;
+
+  const bruto =
+    ((DISTANCIA_VAZIO_CM - dist) / (DISTANCIA_VAZIO_CM - DISTANCIA_CHEIO_CM)) * 100;
+
+  return Math.round(Math.min(100, Math.max(0, bruto)));
+}
+
 const CHART_PALETTES = {
   dark: {
     border: "#2DF5DC",
@@ -186,9 +199,14 @@ export default function Dashboard({ usuario, onLogout }) {
           ? ` • Distância: ${telemetria.distancia_cm} cm`
           : "";
 
+      const percentCritico = calcularPercentual(
+        telemetria?.distancia_cm,
+        telemetria?.nivel
+      );
+
       dispararNotificacao(
         "Nível de água CRÍTICO",
-        `${nomeEstacao} atingiu nível crítico (15%)${distancia}. Verifique o reservatório.`
+        `${nomeEstacao} atingiu nível crítico (${percentCritico}%)${distancia}. Verifique o reservatório.`
       );
     }
 
@@ -560,18 +578,17 @@ export default function Dashboard({ usuario, onLogout }) {
   let nivelClasse = "level-badge level-0";
 
   if (telemetria) {
+    percent = calcularPercentual(telemetria.distancia_cm, telemetria.nivel);
+
     if (telemetria.nivel === 1) {
-      percent = 90;
       NivelIcon = CheckCircle2;
       nivelTexto = "Nível CHEIO";
       nivelClasse = "level-badge level-1";
     } else if (telemetria.nivel === 2) {
-      percent = 50;
       NivelIcon = AlertCircle;
       nivelTexto = "Nível MÉDIO";
       nivelClasse = "level-badge level-2";
     } else if (telemetria.nivel === 3) {
-      percent = 15;
       NivelIcon = XCircle;
       nivelTexto = "Nível CRÍTICO";
       nivelClasse = "level-badge level-3";

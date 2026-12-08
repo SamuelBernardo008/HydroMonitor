@@ -1,6 +1,7 @@
 #include <WiFi.h>
 #include <PubSubClient.h>
 #include <ESP32Servo.h>
+#include <Preferences.h>
 
 // ==========================================
 // 1. CONFIGURAÇÕES DE REDE E BROKER MQTT
@@ -12,11 +13,14 @@ const char* mqtt_server = "test.mosquitto.org";
 const int mqtt_port = 1883;
 
 // Tópicos exclusivos do projeto
+// (Para dispositivos customizados, troque para "hydromonitor/<ID>/dados", "/comandos" e "/config")
 const char* topico_telemetria = "projeto/estacao/dados";
 const char* topico_comandos   = "projeto/estacao/comandos";
+const char* topico_config     = "projeto/estacao/config";
 
 WiFiClient espClient;
 PubSubClient client(espClient);
+Preferences preferences;
 
 // ==========================================
 // 2. DEFINIÇÃO DOS PINOS E VARIÁVEIS
@@ -28,6 +32,9 @@ const int BTN_MUTE = 23, BTN_SERVO = 22, LDR_PIN = 35;
 
 Servo meuServo;
 
+// Profundidade/altura do reservatório em cm (padrão 30 cm, atualizado pelo site)
+float alturaReservatorio = 30.0;
+
 // Variáveis de estado
 bool alarmeSilenciado = false;
 bool controleManualAtivo = false;
@@ -36,36 +43,56 @@ bool btnMuteAnt = HIGH, btnServoAnt = HIGH;
 int nivelAnterior = -1;
 int anguloServoAnterior = -1;
 
-const int LIMIAR_LUZ = 200; // Lembre-se: no ESP32 vai até 4095! Ajuste se necessário.
+const int LIMIAR_LUZ = 200; // No ESP32 o ADC vai de 0 a 4095
 unsigned long ultimoEnvioDados = 0;
 
 // ==========================================
-// 3. FUNÇÕES AUXILIARES (WI-FI E MQTT)
+// 3. FUNÇÕES AUXILIARES (CONFIGURAÇÃO, WI-FI E MQTT)
 // ==========================================
 
-// Função executada automaticamente sempre que o Python/Interface mandar "MUTE" ou "SERVO" via MQTT
+void atualizarAlturaReservatorio(float novaAltura) {
+  if (novaAltura >= 10.0 && novaAltura <= 1000.0) {
+    alturaReservatorio = novaAltura;
+    preferences.putFloat("altura_cm", alturaReservatorio);
+
+    Serial.print("Profundidade do reservatorio atualizada para: ");
+    Serial.print(alturaReservatorio, 1);
+    Serial.println(" cm");
+  } else {
+    Serial.println("Valor de altura invalido (use entre 10 e 1000 cm).");
+  }
+}
+
+// Executada automaticamente ao receber comandos ("MUTE", "SERVO") ou configuração ("ALTURA:100")
 void callbackMQTT(char* topic, byte* payload, unsigned int length) {
   if (length == 0) return;
 
-  String comando = "";
+  String msg = "";
   for (unsigned int i = 0; i < length; i++) {
-    comando += (char)payload[i];
+    msg += (char)payload[i];
   }
-  comando.trim();
-  comando.toUpperCase();
+  msg.trim();
 
-  Serial.print("Comando MQTT recebido: ");
-  Serial.println(comando);
+  String msgUpper = msg;
+  msgUpper.toUpperCase();
 
-  if (comando == "MUTE") {
+  Serial.print("MQTT [");
+  Serial.print(topic);
+  Serial.print("]: ");
+  Serial.println(msg);
+
+  if (msgUpper == "MUTE") {
     alarmeSilenciado = true;
-  } else if (comando == "SERVO") {
+  } else if (msgUpper == "SERVO") {
     if (!controleManualAtivo) {
       controleManualAtivo = true;
       posicaoServoManual = true;
     } else {
       posicaoServoManual = !posicaoServoManual;
     }
+  } else if (msgUpper.startsWith("ALTURA:")) {
+    float novaAltura = msg.substring(7).toFloat();
+    atualizarAlturaReservatorio(novaAltura);
   }
 }
 
@@ -88,16 +115,14 @@ void conectarWiFi() {
 }
 
 void reconectarMQTT() {
-  // Tenta reconectar até conseguir
   while (!client.connected()) {
     Serial.print("Conectando ao Broker Mosquitto...");
-    // Cria um ID aleatório para evitar conflito com outros alunos no broker público
     String clientId = "ESP32-TCC-" + String(random(0xffff), HEX);
 
     if (client.connect(clientId.c_str())) {
       Serial.println(" Conectado!");
-      // Se inscreve no tópico de comandos para ouvir a interface
       client.subscribe(topico_comandos);
+      client.subscribe(topico_config);
     } else {
       Serial.print(" Falhou (rc=");
       Serial.print(client.state());
@@ -127,7 +152,19 @@ void setup() {
   meuServo.write(90);
   anguloServoAnterior = 90;
 
-  Serial.begin(115200); // 115200 é o padrão mais estável para mensagens Wi-Fi/MQTT no ESP32
+  Serial.begin(115200);
+  Serial.setTimeout(50);
+
+  // Carrega a última altura salva na flash do ESP32 (ou 30.0 cm na primeira vez)
+  preferences.begin("hydromonitor", false);
+  alturaReservatorio = preferences.getFloat("altura_cm", 30.0);
+  if (alturaReservatorio < 10.0 || alturaReservatorio > 1000.0) {
+    alturaReservatorio = 30.0;
+  }
+
+  Serial.print("Profundidade ativa do reservatorio: ");
+  Serial.print(alturaReservatorio, 1);
+  Serial.println(" cm");
 
   conectarWiFi();
   client.setServer(mqtt_server, mqtt_port);
@@ -138,24 +175,28 @@ void setup() {
 // 5. LOOP PRINCIPAL
 // ==========================================
 void loop() {
-  // Garante que o MQTT continue conectado e ouça mensagens
   if (!client.connected()) {
     reconectarMQTT();
   }
   client.loop();
 
-  // 0. Leitura de Comandos da Serial (mantido como backup local)
+  // 0. Leitura de Comandos da Serial (M, S ou ALTURA:100)
   if (Serial.available() > 0) {
-    char comando = Serial.read();
-    if (comando == 'M') {
+    String cmdSerial = Serial.readStringUntil('\n');
+    cmdSerial.trim();
+    cmdSerial.toUpperCase();
+
+    if (cmdSerial == "M") {
       alarmeSilenciado = true;
-    } else if (comando == 'S') {
+    } else if (cmdSerial == "S") {
       if (!controleManualAtivo) {
         controleManualAtivo = true;
         posicaoServoManual = true;
       } else {
         posicaoServoManual = !posicaoServoManual;
       }
+    } else if (cmdSerial.startsWith("ALTURA:")) {
+      atualizarAlturaReservatorio(cmdSerial.substring(7).toFloat());
     }
   }
 
@@ -171,7 +212,7 @@ void loop() {
   }
   btnMuteAnt = btnMuteAtual;
 
-  // 3. Leitura do Sensor Ultrassônico
+  // 3. Leitura do Sensor Ultrassônico (média de 3 amostras)
   float somaDist = 0;
   int leiturasValidas = 0;
   for (int i = 0; i < 3; i++) {
@@ -192,11 +233,23 @@ void loop() {
 
   float dist = (leiturasValidas > 0) ? (somaDist / leiturasValidas) : 0.0;
 
-  // Determina o Nível de Água
+  // Determina o Nível de Água proporcional à altura cadastrada no site
+  // (Tolerância de +3 cm no fundo evita "fora de alcance" quando a caixa esvazia totalmente)
   int nivelAtual = 0;
-  if (dist > 0 && dist <= 10) nivelAtual = 1;
-  else if (dist > 10 && dist <= 20) nivelAtual = 2;
-  else if (dist > 20 && dist <= 30) nivelAtual = 3;
+  if (dist > 0 && dist <= (alturaReservatorio + 3.0)) {
+    float colunaAgua = alturaReservatorio - dist;
+    if (colunaAgua < 0.0) colunaAgua = 0.0;
+
+    float percentualAgua = (colunaAgua / alturaReservatorio) * 100.0;
+
+    if (percentualAgua >= 67.0) {
+      nivelAtual = 1; // CHEIO (>= 2/3 da altura)
+    } else if (percentualAgua >= 33.0) {
+      nivelAtual = 2; // MÉDIO (entre 1/3 e 2/3 da altura)
+    } else {
+      nivelAtual = 3; // CRÍTICO (< 1/3 da altura)
+    }
+  }
 
   if (nivelAtual != nivelAnterior && nivelAtual != 0) {
     controleManualAtivo = false;
@@ -263,18 +316,15 @@ void loop() {
   if (millis() - ultimoEnvioDados >= 1000) {
     ultimoEnvioDados = millis();
 
-    // Monta exatamente a mesma string JSON que o seu app.py já espera
     String jsonPayload = "{\"distancia_cm\":" + String(dist, 1) +
+                         ",\"altura_cm\":" + String(alturaReservatorio, 1) +
                          ",\"luz\":" + String(leituraLDR) +
                          ",\"nivel\":" + String(nivelAtual) +
                          ",\"alarme_silenciado\":" + String(alarmeSilenciado ? "true" : "false") +
                          ",\"modo_manual\":" + String(controleManualAtivo ? "true" : "false") +
                          ",\"servo_angulo\":" + String(anguloAlvo) + "}";
 
-    // Imprime no Monitor Serial do Mokxi para você acompanhar
     Serial.println(jsonPayload);
-
-    // Publica na nuvem (Broker Mosquitto)
     client.publish(topico_telemetria, jsonPayload.c_str());
   }
 
