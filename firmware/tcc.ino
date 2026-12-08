@@ -12,9 +12,10 @@ const char* password = "0+34Uo64";
 const char* mqtt_server = "test.mosquitto.org";
 const int mqtt_port = 1883;
 
-// Tópicos exclusivos do projeto
-const char* topico_telemetria = "projeto/estacao/dados";
-const char* topico_comandos   = "projeto/estacao/comandos";
+// ID único gravado de fábrica no dispositivo HydroMonitor
+const char* device_id         = "HS-001";
+const char* topico_telemetria = "hydromonitor/HS-001/dados";
+const char* topico_comandos   = "hydromonitor/HS-001/comandos";
 
 WiFiClient espClient;
 PubSubClient client(espClient);
@@ -117,7 +118,7 @@ void conectarWiFi() {
 void reconectarMQTT() {
   while (!client.connected()) {
     Serial.print("Conectando ao Broker Mosquitto...");
-    String clientId = "ESP32-TCC-" + String(random(0xffff), HEX);
+    String clientId = "ESP32-" + String(device_id) + "-" + String(random(0xffff), HEX);
 
     if (client.connect(clientId.c_str())) {
       Serial.println(" Conectado!");
@@ -161,6 +162,8 @@ void setup() {
   }
   ultimaDistValida = profundidadeCaixaCm;
 
+  Serial.print("Dispositivo ID: ");
+  Serial.println(device_id);
   Serial.print("Profundidade carregada da memoria: ");
   Serial.print(profundidadeCaixaCm, 1);
   Serial.println(" cm");

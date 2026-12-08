@@ -40,6 +40,7 @@ export function DeviceDrawer({
   const [novaProfundidade, setNovaProfundidade] = useState(
     String(PROFUNDIDADE_PADRAO)
   );
+  const [feedbackCadastro, setFeedbackCadastro] = useState(null);
 
   const [calProfundidade, setCalProfundidade] = useState(
     String(PROFUNDIDADE_PADRAO)
@@ -47,7 +48,10 @@ export function DeviceDrawer({
   const [feedbackCalibracao, setFeedbackCalibracao] = useState(null);
 
   useEffect(() => {
-    if (!aberto) return;
+    if (!aberto) {
+      setFeedbackCadastro(null);
+      return;
+    }
     function handleKeyDown(e) {
       if (e.key === "Escape") onFechar();
     }
@@ -77,7 +81,7 @@ export function DeviceDrawer({
     return { profundidade: Math.round(profundidade * 10) / 10 };
   }
 
-  function handleSalvarProfundidade(e) {
+  async function handleSalvarProfundidade(e) {
     e.preventDefault();
     if (!dispositivoAtivo || !onAtualizarProfundidade) return;
 
@@ -87,7 +91,7 @@ export function DeviceDrawer({
       return;
     }
 
-    const resultado = onAtualizarProfundidade(
+    const resultado = await onAtualizarProfundidade(
       dispositivoAtivo.id,
       validacao.profundidade
     );
@@ -95,32 +99,41 @@ export function DeviceDrawer({
     if (resultado?.enviadoMqtt) {
       setFeedbackCalibracao({
         tipo: "ok",
-        texto: `Profundidade (${validacao.profundidade} cm) salva e enviada ao ESP32!`,
+        texto: `Profundidade (${validacao.profundidade} cm) salva na conta e enviada ao ESP32!`,
       });
     } else {
       setFeedbackCalibracao({
         tipo: "aviso",
-        texto: "Salvo no navegador. Conecte ao MQTT para sincronizar com o ESP32.",
+        texto: "Salvo na sua conta. Conecte ao MQTT para sincronizar com o ESP32.",
       });
     }
   }
 
-  function handleSubmit(e) {
+  async function handleSubmit(e) {
     e.preventDefault();
-    const idLimpo = novoId.trim();
+    setFeedbackCadastro(null);
+
+    const idLimpo = novoId.trim().toUpperCase();
     if (!idLimpo) return;
 
     const validacao = validarProfundidade(novaProfundidade);
-    const profundidade = validacao.erro
-      ? PROFUNDIDADE_PADRAO
-      : validacao.profundidade;
+    if (validacao.erro) {
+      setFeedbackCadastro({ tipo: "erro", texto: validacao.erro });
+      return;
+    }
 
     const nomeLimpo = novoNome.trim() || `Reservatório (${idLimpo})`;
-    onAdicionar({
+    const resultado = await onAdicionar({
       id: idLimpo,
       nome: nomeLimpo,
-      profundidade,
+      profundidade: validacao.profundidade,
     });
+
+    if (resultado && !resultado.ok) {
+      setFeedbackCadastro({ tipo: "erro", texto: resultado.erro });
+      return;
+    }
+
     setNovoId("");
     setNovoNome("");
     setNovaProfundidade(String(PROFUNDIDADE_PADRAO));
@@ -158,7 +171,7 @@ export function DeviceDrawer({
           </button>
         </div>
 
-        {/* Status movidos do topo do dashboard */}
+        {/* Status da Conexão */}
         <section className="drawer-section">
           <h3 className="drawer-section-label">Status da Conexão</h3>
           <div className="drawer-status-grid">
@@ -177,15 +190,15 @@ export function DeviceDrawer({
           </div>
         </section>
 
-        {/* Lista estilo Bluetooth */}
+        {/* Lista de dispositivos vinculados à conta */}
         <section className="drawer-section">
           <h3 className="drawer-section-label">
-            Aparelhos Salvos ({dispositivos.length})
+            Aparelhos na Conta ({dispositivos.length})
           </h3>
 
           {dispositivos.length === 0 ? (
             <p className="device-empty">
-              Nenhum dispositivo vinculado. Cadastre o ID do seu ESP32 abaixo.
+              Nenhum dispositivo vinculado a esta conta. Pareie o ID do seu ESP32 abaixo.
             </p>
           ) : (
             <div className="device-list">
@@ -216,6 +229,7 @@ export function DeviceDrawer({
                           type="button"
                           className="btn-device-toggle connected"
                           onClick={onDesconectar}
+                          title="Pausar monitoramento e gravação no banco"
                         >
                           <Power size={13} />
                           <span>Desconectar</span>
@@ -225,22 +239,21 @@ export function DeviceDrawer({
                           type="button"
                           className="btn-device-toggle"
                           onClick={() => onConectar(dev)}
+                          title="Retomar monitoramento e gravação no banco"
                         >
                           <Power size={13} />
                           <span>Conectar</span>
                         </button>
                       )}
 
-                      {dev.id !== "projeto/estacao" && (
-                        <button
-                          type="button"
-                          className="btn-device-remove"
-                          onClick={() => onRemover(dev.id)}
-                          title="Remover dispositivo"
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        className="btn-device-remove"
+                        onClick={() => onRemover(dev.id)}
+                        title="Excluir dispositivo da conta"
+                      >
+                        <Trash2 size={14} />
+                      </button>
                     </div>
                   </div>
                 );
@@ -309,7 +322,7 @@ export function DeviceDrawer({
           <form className="device-form" onSubmit={handleSubmit}>
             <input
               type="text"
-              placeholder="ID do ESP32 (ex: HM-A4F9C2)"
+              placeholder="ID de fábrica (ex: HS-001)"
               value={novoId}
               onChange={(e) => setNovoId(e.target.value)}
               required
@@ -336,9 +349,17 @@ export function DeviceDrawer({
               <Plus size={16} />
               <span>Cadastrar e Conectar</span>
             </button>
+
+            {feedbackCadastro && (
+              <p className={`calibration-feedback ${feedbackCadastro.tipo}`}>
+                <AlertCircle size={14} />
+                <span>{feedbackCadastro.texto}</span>
+              </p>
+            )}
+
             <p className="device-hint">
-              Cada ID escuta exclusivamente o tópico{" "}
-              <b>hydromonitor/&lt;ID&gt;/dados</b> no broker MQTT.
+              Cada ID validado escuta exclusivamente o tópico{" "}
+              <b>hydromonitor/&lt;ID&gt;/dados</b> e grava no banco apenas enquanto estiver conectado.
             </p>
           </form>
         </section>

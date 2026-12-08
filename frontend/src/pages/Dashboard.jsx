@@ -40,15 +40,9 @@ const PORTA_WEBSOCKETS = RAW_PORT === 8080 ? 8081 : RAW_PORT;
 const DISTANCIA_CHEIO_CM = 4; // Fixo: distância mínima estável do sensor (100%)
 const PROFUNDIDADE_PADRAO_CM = 28;
 
-const DISPOSITIVO_PADRAO = {
-  id: "projeto/estacao",
-  nome: "Estação Principal (Padrão)",
-  profundidade: PROFUNDIDADE_PADRAO_CM,
-};
-
 function normalizarDispositivo(dev) {
   if (!dev) return null;
-  const profundidade = Number(dev.profundidade);
+  const profundidade = Number(dev.profundidade ?? dev.profundidade_cm);
   const profValida =
     Number.isFinite(profundidade) && profundidade >= 10 && profundidade <= 380
       ? profundidade
@@ -56,6 +50,7 @@ function normalizarDispositivo(dev) {
 
   return {
     ...dev,
+    id: String(dev.id || "").trim().toUpperCase(),
     profundidade: profValida,
   };
 }
@@ -117,45 +112,19 @@ const CHART_PALETTES = {
 };
 
 function getTopicoDados(deviceId) {
-  return deviceId === "projeto/estacao"
-    ? "projeto/estacao/dados"
-    : `hydromonitor/${deviceId}/dados`;
+  return `hydromonitor/${String(deviceId).trim().toUpperCase()}/dados`;
 }
 
 function getTopicoComandos(deviceId) {
-  return deviceId === "projeto/estacao"
-    ? "projeto/estacao/comandos"
-    : `hydromonitor/${deviceId}/comandos`;
+  return `hydromonitor/${String(deviceId).trim().toUpperCase()}/comandos`;
 }
 
 export default function Dashboard({ usuario, onLogout }) {
-  const storageKey = `hydromonitor_devices_${usuario?.id || usuario?.nome || "default"}`;
   const notificacaoSuportada =
     typeof window !== "undefined" && "Notification" in window;
 
-  const [dispositivos, setDispositivos] = useState(() => {
-    try {
-      const salvos = JSON.parse(localStorage.getItem(storageKey));
-      if (Array.isArray(salvos) && salvos.length > 0) {
-        return salvos.map(normalizarDispositivo);
-      }
-    } catch {
-      // Ignora erro de parse
-    }
-    return [DISPOSITIVO_PADRAO];
-  });
-
-  const [dispositivoAtivo, setDispositivoAtivo] = useState(() => {
-    try {
-      const salvos = JSON.parse(localStorage.getItem(storageKey));
-      if (Array.isArray(salvos) && salvos.length > 0) {
-        return normalizarDispositivo(salvos[0]);
-      }
-    } catch {
-      // Ignora erro de parse
-    }
-    return DISPOSITIVO_PADRAO;
-  });
+  const [dispositivos, setDispositivos] = useState([]);
+  const [dispositivoAtivo, setDispositivoAtivo] = useState(null);
 
   const [drawerAberto, setDrawerAberto] = useState(false);
   const [telemetria, setTelemetria] = useState(null);
@@ -174,9 +143,36 @@ export default function Dashboard({ usuario, onLogout }) {
   const topicoInscritoRef = useRef(null);
   const estavaCriticoRef = useRef(false);
 
+  // --- CARREGA OS DISPOSITIVOS DA CONTA DO USUÁRIO NO BANCO (SQLITE) ---
+  const carregarDispositivosUsuario = useCallback(async () => {
+    if (!usuario?.id) {
+      setDispositivos([]);
+      setDispositivoAtivo(null);
+      return;
+    }
+
+    try {
+      const res = await fetch(
+        `${API_URL}/api/dispositivos?usuario_id=${encodeURIComponent(usuario.id)}`
+      );
+      if (!res.ok) throw new Error("Falha ao buscar dispositivos");
+      const data = await res.json();
+      setServidorAtivo(true);
+
+      const lista = (data.dispositivos || []).map(normalizarDispositivo);
+      setDispositivos(lista);
+
+      const ativoNoBanco = lista.find((d) => d.conectado) || null;
+      setDispositivoAtivo(ativoNoBanco);
+    } catch (err) {
+      console.error("Erro ao carregar dispositivos da conta:", err);
+      setServidorAtivo(false);
+    }
+  }, [usuario?.id]);
+
   useEffect(() => {
-    localStorage.setItem(storageKey, JSON.stringify(dispositivos));
-  }, [dispositivos, storageKey]);
+    carregarDispositivosUsuario();
+  }, [carregarDispositivosUsuario]);
 
   // --- REGISTRA SERVICE WORKER E ABRE O POP-UP NATIVO DO NAVEGADOR ---
   useEffect(() => {
@@ -459,7 +455,7 @@ export default function Dashboard({ usuario, onLogout }) {
     };
   }, [aplicarLeitura]);
 
-  // --- INSCRIÇÃO DINÂMICA POR DISPOSITIVO (ESTILO BLUETOOTH) ---
+  // --- INSCRIÇÃO DINÂMICA POR DISPOSITIVO ---
   useEffect(() => {
     const client = mqttClientRef.current;
     if (!client || !mqttConectado || !client.isConnected()) return;
@@ -526,12 +522,12 @@ export default function Dashboard({ usuario, onLogout }) {
   }, [dispositivoAtivo]);
 
   useEffect(() => {
-    if (!mqttConectado) return;
-
     carregarHistorico();
+    if (!dispositivoAtivo) return;
+
     const timer = setInterval(carregarHistorico, 2000);
     return () => clearInterval(timer);
-  }, [carregarHistorico, mqttConectado]);
+  }, [carregarHistorico, dispositivoAtivo]);
 
   // --- ENVIO DE COMANDOS ("MUTE", "SERVO" ou "PROFUNDIDADE:<cm>" VIA MQTT) ---
   function enviarComandoParaDispositivo(deviceId, cmd) {
@@ -558,40 +554,112 @@ export default function Dashboard({ usuario, onLogout }) {
     return enviarComandoParaDispositivo(dispositivoAtivo.id, cmd);
   }
 
-  // --- AÇÕES DA GAVETA DE DISPOSITIVOS ---
-  function handleConectarDispositivo(dev) {
+  // --- AÇÕES DA GAVETA DE DISPOSITIVOS (PERSISTIDAS NO SQLITE) ---
+  async function handleConectarDispositivo(dev) {
     const devNorm = normalizarDispositivo(dev);
     estavaCriticoRef.current = false;
     setTelemetria(null);
     setHistorico([]);
     setDispositivoAtivo(devNorm);
+    setDispositivos((prev) =>
+      prev.map((d) => ({ ...d, conectado: d.id === devNorm.id }))
+    );
     setDrawerAberto(false);
-  }
 
-  function handleDesconectarDispositivo() {
-    estavaCriticoRef.current = false;
-    setDispositivoAtivo(null);
-    setTelemetria(null);
-    setHistorico([]);
-  }
-
-  function handleAdicionarDispositivo(novoDev) {
-    const devNorm = normalizarDispositivo(novoDev);
-    setDispositivos((prev) => {
-      const existe = prev.some((d) => d.id === devNorm.id);
-      if (existe) {
-        return prev.map((d) => (d.id === devNorm.id ? devNorm : d));
-      }
-      return [...prev, devNorm];
-    });
     enviarComandoParaDispositivo(
       devNorm.id,
       `PROFUNDIDADE:${devNorm.profundidade}`
     );
-    handleConectarDispositivo(devNorm);
+
+    if (!usuario?.id) return;
+    try {
+      await fetch(
+        `${API_URL}/api/dispositivos/${encodeURIComponent(devNorm.id)}/conexao`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ usuario_id: usuario.id, conectado: true }),
+        }
+      );
+    } catch (err) {
+      console.error("Erro ao conectar dispositivo no servidor:", err);
+    }
   }
 
-  function handleAtualizarProfundidade(deviceId, profundidade) {
+  async function handleDesconectarDispositivo() {
+    const idAtual = dispositivoAtivo?.id;
+    estavaCriticoRef.current = false;
+    setDispositivoAtivo(null);
+    setTelemetria(null);
+    setHistorico([]);
+    setDispositivos((prev) => prev.map((d) => ({ ...d, conectado: false })));
+
+    if (!usuario?.id || !idAtual) return;
+    try {
+      await fetch(
+        `${API_URL}/api/dispositivos/${encodeURIComponent(idAtual)}/conexao`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ usuario_id: usuario.id, conectado: false }),
+        }
+      );
+    } catch (err) {
+      console.error("Erro ao desconectar dispositivo no servidor:", err);
+    }
+  }
+
+  async function handleAdicionarDispositivo(novoDev) {
+    const devNorm = normalizarDispositivo({ ...novoDev, conectado: true });
+
+    if (!usuario?.id) {
+      return { ok: false, erro: "Faça login novamente para parear dispositivos." };
+    }
+
+    try {
+      const res = await fetch(`${API_URL}/api/dispositivos`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          usuario_id: usuario.id,
+          device_id: devNorm.id,
+          apelido: devNorm.nome,
+          profundidade_cm: devNorm.profundidade,
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        return {
+          ok: false,
+          erro: data.erro || "Não foi possível parear o dispositivo.",
+        };
+      }
+
+      const salvo = normalizarDispositivo(data.dispositivo);
+      setDispositivos((prev) => {
+        const semAtual = prev
+          .filter((d) => d.id !== salvo.id)
+          .map((d) => ({ ...d, conectado: false }));
+        return [...semAtual, salvo];
+      });
+      estavaCriticoRef.current = false;
+      setTelemetria(null);
+      setHistorico([]);
+      setDispositivoAtivo(salvo);
+      setDrawerAberto(false);
+      enviarComandoParaDispositivo(
+        salvo.id,
+        `PROFUNDIDADE:${salvo.profundidade}`
+      );
+      return { ok: true };
+    } catch (err) {
+      console.error("Erro ao cadastrar dispositivo no servidor:", err);
+      return { ok: false, erro: "Servidor fora do ar. Tente novamente." };
+    }
+  }
+
+  async function handleAtualizarProfundidade(deviceId, profundidade) {
     setDispositivos((prev) =>
       prev.map((d) =>
         d.id === deviceId ? normalizarDispositivo({ ...d, profundidade }) : d
@@ -604,6 +672,24 @@ export default function Dashboard({ usuario, onLogout }) {
       );
     }
 
+    if (usuario?.id) {
+      try {
+        await fetch(
+          `${API_URL}/api/dispositivos/${encodeURIComponent(deviceId)}/profundidade`,
+          {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              usuario_id: usuario.id,
+              profundidade_cm: profundidade,
+            }),
+          }
+        );
+      } catch (err) {
+        console.error("Erro ao salvar profundidade no servidor:", err);
+      }
+    }
+
     const enviadoMqtt = enviarComandoParaDispositivo(
       deviceId,
       `PROFUNDIDADE:${profundidade}`
@@ -612,10 +698,23 @@ export default function Dashboard({ usuario, onLogout }) {
     return { enviadoMqtt };
   }
 
-  function handleRemoverDispositivo(id) {
+  async function handleRemoverDispositivo(id) {
     setDispositivos((prev) => prev.filter((d) => d.id !== id));
     if (dispositivoAtivo?.id === id) {
-      handleDesconectarDispositivo();
+      estavaCriticoRef.current = false;
+      setDispositivoAtivo(null);
+      setTelemetria(null);
+      setHistorico([]);
+    }
+
+    if (!usuario?.id) return;
+    try {
+      await fetch(
+        `${API_URL}/api/dispositivos/${encodeURIComponent(id)}?usuario_id=${encodeURIComponent(usuario.id)}`,
+        { method: "DELETE" }
+      );
+    } catch (err) {
+      console.error("Erro ao excluir dispositivo no servidor:", err);
     }
   }
 
@@ -884,7 +983,7 @@ export default function Dashboard({ usuario, onLogout }) {
               <h2>Últimos registros ({historico.length} de 100)</h2>
               <button
                 className="btn-refresh"
-                disabled={!mqttConectado}
+                disabled={!mqttConectado || !dispositivoAtivo}
                 onClick={carregarHistorico}
               >
                 <RefreshCw size={15} />

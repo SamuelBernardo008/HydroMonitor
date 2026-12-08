@@ -39,8 +39,7 @@ SMTP_PASSWORD = os.environ.get("SMTP_PASSWORD", "")
 # ==========================================
 MQTT_BROKER = "test.mosquitto.org"
 MQTT_PORT = 1883
-TOPICO_TELEMETRIA = "projeto/estacao/dados"
-TOPICO_COMANDOS = "projeto/estacao/comandos"
+TOPICO_TELEMETRIA_WILDCARD = "hydromonitor/+/dados"
 
 # Limiares para registrar apenas mudanças relevantes/bruscas no banco
 LIMIAR_MUDANCA_DISTANCIA_CM = 1.5
@@ -87,6 +86,7 @@ def init_db():
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS leituras (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
+            device_id TEXT DEFAULT 'HS-001',
             timestamp TEXT,
             distancia_cm REAL,
             luz INTEGER,
@@ -96,9 +96,55 @@ def init_db():
             servo_angulo INTEGER
         )
     """)
+
+    # Migração segura caso o banco antigo não tenha a coluna device_id
+    colunas_leituras = [
+        row[1] for row in cursor.execute("PRAGMA table_info(leituras)").fetchall()
+    ]
+    if "device_id" not in colunas_leituras:
+        cursor.execute("ALTER TABLE leituras ADD COLUMN device_id TEXT DEFAULT 'HS-001'")
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS dispositivos_fabrica (
+            device_id TEXT PRIMARY KEY,
+            modelo TEXT NOT NULL,
+            lote TEXT NOT NULL,
+            fabricado_em TEXT
+        )
+    """)
+
+    total_fabrica = cursor.execute("SELECT COUNT(*) FROM dispositivos_fabrica").fetchone()[0]
+    if total_fabrica == 0:
+        agora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        lote_inicial = [
+            ("HS-001", "HydroMonitor v1 (Estação Principal)", "LOTE-2026-01", agora),
+            ("HS-002", "HydroMonitor v1", "LOTE-2026-01", agora),
+            ("HS-003", "HydroMonitor v1", "LOTE-2026-01", agora),
+        ]
+        cursor.executemany(
+            """
+            INSERT INTO dispositivos_fabrica (device_id, modelo, lote, fabricado_em)
+            VALUES (?, ?, ?, ?)
+            """,
+            lote_inicial,
+        )
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS dispositivos (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            usuario_id INTEGER NOT NULL,
+            device_id TEXT NOT NULL,
+            apelido TEXT NOT NULL,
+            profundidade_cm REAL DEFAULT 28.0,
+            conectado BOOLEAN DEFAULT 1,
+            criado_em TEXT,
+            UNIQUE(usuario_id, device_id)
+        )
+    """)
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS comandos (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
+            device_id TEXT,
             comando TEXT,
             executado BOOLEAN DEFAULT 0
         )
@@ -204,8 +250,25 @@ def houve_mudanca_brusca(ultimo_registro, nova_distancia, nova_luz, novo_nivel, 
     return False
 
 
-def salvar_leitura_no_banco(dados):
-    """Salva o JSON recebido do ESP32 no SQLite apenas quando houver mudança relevante/brusca."""
+def salvar_leitura_no_banco(device_id, dados):
+    """Grava a telemetria apenas se o dispositivo estiver pareado e com conectado = 1."""
+    if not device_id:
+        return False
+
+    conn = sqlite3.connect(DB_FILE)
+    conn.row_factory = sqlite3.Row
+    cursor = conn.cursor()
+
+    # Trava essencial: se o usuário desconectou ou excluiu o aparelho, não grava no banco
+    dispositivo_ativo = cursor.execute(
+        "SELECT id FROM dispositivos WHERE device_id = ? AND conectado = 1 LIMIT 1",
+        (device_id,),
+    ).fetchone()
+
+    if not dispositivo_ativo:
+        conn.close()
+        return False
+
     nova_distancia = float(dados.get("distancia_cm", dados.get("distancia", 0)) or 0)
     nova_luz = int(dados.get("luz", 0) or 0)
     novo_nivel = int(dados.get("nivel", 0) or 0)
@@ -213,17 +276,15 @@ def salvar_leitura_no_banco(dados):
     novo_manual = 1 if dados.get("modo_manual") else 0
     novo_servo = int(dados.get("servo_angulo", dados.get("servo", 0)) or 0)
 
-    conn = sqlite3.connect(DB_FILE)
-    conn.row_factory = sqlite3.Row
-    cursor = conn.cursor()
-
     ultimo_registro = cursor.execute(
         """
         SELECT distancia_cm, luz, nivel, alarme_silenciado, modo_manual, servo_angulo
         FROM leituras
+        WHERE device_id = ?
         ORDER BY id DESC
         LIMIT 1
-        """
+        """,
+        (device_id,),
     ).fetchone()
 
     if not houve_mudanca_brusca(
@@ -241,10 +302,11 @@ def salvar_leitura_no_banco(dados):
     agora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     cursor.execute(
         """
-        INSERT INTO leituras (timestamp, distancia_cm, luz, nivel, alarme_silenciado, modo_manual, servo_angulo)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO leituras (device_id, timestamp, distancia_cm, luz, nivel, alarme_silenciado, modo_manual, servo_angulo)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
+            device_id,
             agora,
             nova_distancia,
             nova_luz,
@@ -267,14 +329,19 @@ mqtt_client_global = None
 
 def on_connect(client, userdata, flags, reason_code, properties=None):
     print(f"[MQTT] Conectado ao broker {MQTT_BROKER} (código: {reason_code})")
-    client.subscribe(TOPICO_TELEMETRIA)
+    client.subscribe(TOPICO_TELEMETRIA_WILDCARD)
 
 
 def on_message(client, userdata, msg):
     try:
+        partes = msg.topic.split("/")
+        if len(partes) != 3 or partes[0] != "hydromonitor" or partes[2] != "dados":
+            return
+
+        device_id = partes[1].strip().upper()
         payload_str = msg.payload.decode("utf-8")
         dados = json.loads(payload_str)
-        salvar_leitura_no_banco(dados)
+        salvar_leitura_no_banco(device_id, dados)
     except Exception as e:
         print(f"[MQTT] Erro ao processar telemetria: {e}")
 
@@ -380,6 +447,239 @@ def enviar_email_codigo(destinatario, nome, codigo):
         server.starttls()
         server.login(SMTP_EMAIL, SMTP_PASSWORD)
         server.sendmail(SMTP_EMAIL, destinatario, msg.as_string())
+
+
+# ==========================================
+# ROTAS DE DISPOSITIVOS (FÁBRICA + CONTA)
+# ==========================================
+
+def _serializar_dispositivo(row):
+    return {
+        "id": row["device_id"],
+        "db_id": row["id"],
+        "nome": row["apelido"],
+        "profundidade": row["profundidade_cm"],
+        "conectado": bool(row["conectado"]),
+        "criado_em": row["criado_em"],
+    }
+
+
+@app.route("/api/dispositivos", methods=["GET"])
+def listar_dispositivos():
+    usuario_id = request.args.get("usuario_id", type=int)
+    if not usuario_id:
+        return jsonify({"dispositivos": []}), 200
+
+    conn = sqlite3.connect(DB_FILE)
+    conn.row_factory = sqlite3.Row
+    rows = conn.execute(
+        """
+        SELECT id, device_id, apelido, profundidade_cm, conectado, criado_em
+        FROM dispositivos
+        WHERE usuario_id = ?
+        ORDER BY id ASC
+        """,
+        (usuario_id,),
+    ).fetchall()
+    conn.close()
+
+    return jsonify({
+        "dispositivos": [_serializar_dispositivo(r) for r in rows]
+    }), 200
+
+
+@app.route("/api/dispositivos", methods=["POST"])
+def cadastrar_dispositivo():
+    dados = request.get_json(silent=True) or {}
+    usuario_id = dados.get("usuario_id")
+    device_id = (dados.get("device_id") or "").strip().upper()
+    apelido = (dados.get("apelido") or "").strip() or f"Reservatório ({device_id})"
+
+    try:
+        profundidade_cm = float(dados.get("profundidade_cm", 28.0))
+    except (TypeError, ValueError):
+        profundidade_cm = 28.0
+
+    if not usuario_id or not device_id:
+        return jsonify({"erro": "Informe o ID do dispositivo."}), 400
+
+    if profundidade_cm < 10.0 or profundidade_cm > 380.0:
+        profundidade_cm = 28.0
+
+    conn = sqlite3.connect(DB_FILE)
+    conn.row_factory = sqlite3.Row
+    cursor = conn.cursor()
+
+    # 1. Verifica se o serial existe no estoque de fábrica
+    existe_fabrica = cursor.execute(
+        "SELECT device_id FROM dispositivos_fabrica WHERE device_id = ?",
+        (device_id,),
+    ).fetchone()
+
+    if not existe_fabrica:
+        conn.close()
+        return jsonify({
+            "erro": f"Código '{device_id}' não encontrado na base de fábrica. Verifique a etiqueta do aparelho."
+        }), 404
+
+    # 2. Impede parear um aparelho já vinculado a outra conta
+    dono_atual = cursor.execute(
+        "SELECT usuario_id FROM dispositivos WHERE device_id = ? AND usuario_id != ?",
+        (device_id, usuario_id),
+    ).fetchone()
+
+    if dono_atual:
+        conn.close()
+        return jsonify({
+            "erro": f"O dispositivo {device_id} já está vinculado a outra conta."
+        }), 409
+
+    # 3. Desconecta os outros aparelhos do usuário e ativa o escolhido
+    cursor.execute(
+        "UPDATE dispositivos SET conectado = 0 WHERE usuario_id = ?",
+        (usuario_id,),
+    )
+
+    agora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    cursor.execute(
+        """
+        INSERT INTO dispositivos (usuario_id, device_id, apelido, profundidade_cm, conectado, criado_em)
+        VALUES (?, ?, ?, ?, 1, ?)
+        ON CONFLICT(usuario_id, device_id) DO UPDATE SET
+            apelido = excluded.apelido,
+            profundidade_cm = excluded.profundidade_cm,
+            conectado = 1
+        """,
+        (usuario_id, device_id, apelido, profundidade_cm, agora),
+    )
+    conn.commit()
+
+    row = cursor.execute(
+        """
+        SELECT id, device_id, apelido, profundidade_cm, conectado, criado_em
+        FROM dispositivos
+        WHERE usuario_id = ? AND device_id = ?
+        """,
+        (usuario_id, device_id),
+    ).fetchone()
+    conn.close()
+
+    return jsonify({"dispositivo": _serializar_dispositivo(row)}), 201
+
+
+@app.route("/api/dispositivos/<path:device_id>/conexao", methods=["PATCH"])
+def alternar_conexao_dispositivo(device_id):
+    dados = request.get_json(silent=True) or {}
+    usuario_id = dados.get("usuario_id")
+    conectado = bool(dados.get("conectado"))
+    device_id = device_id.strip().upper()
+
+    if not usuario_id:
+        return jsonify({"erro": "usuario_id é obrigatório."}), 400
+
+    conn = sqlite3.connect(DB_FILE)
+    conn.row_factory = sqlite3.Row
+    cursor = conn.cursor()
+
+    if conectado:
+        cursor.execute(
+            "UPDATE dispositivos SET conectado = 0 WHERE usuario_id = ?",
+            (usuario_id,),
+        )
+
+    cursor.execute(
+        """
+        UPDATE dispositivos
+        SET conectado = ?
+        WHERE usuario_id = ? AND device_id = ?
+        """,
+        (1 if conectado else 0, usuario_id, device_id),
+    )
+    alterados = cursor.rowcount
+    conn.commit()
+
+    row = cursor.execute(
+        """
+        SELECT id, device_id, apelido, profundidade_cm, conectado, criado_em
+        FROM dispositivos
+        WHERE usuario_id = ? AND device_id = ?
+        """,
+        (usuario_id, device_id),
+    ).fetchone()
+    conn.close()
+
+    if alterados == 0 or not row:
+        return jsonify({"erro": "Dispositivo não encontrado para este usuário."}), 404
+
+    return jsonify({"dispositivo": _serializar_dispositivo(row)}), 200
+
+
+@app.route("/api/dispositivos/<path:device_id>/profundidade", methods=["PATCH"])
+def atualizar_profundidade_dispositivo(device_id):
+    dados = request.get_json(silent=True) or {}
+    usuario_id = dados.get("usuario_id")
+    device_id = device_id.strip().upper()
+
+    try:
+        profundidade_cm = float(dados.get("profundidade_cm"))
+    except (TypeError, ValueError):
+        return jsonify({"erro": "Profundidade inválida."}), 400
+
+    if not usuario_id or profundidade_cm < 10.0 or profundidade_cm > 380.0:
+        return jsonify({"erro": "Dados inválidos (profundidade entre 10 e 380 cm)."}), 400
+
+    conn = sqlite3.connect(DB_FILE)
+    conn.row_factory = sqlite3.Row
+    cursor = conn.cursor()
+    cursor.execute(
+        """
+        UPDATE dispositivos
+        SET profundidade_cm = ?
+        WHERE usuario_id = ? AND device_id = ?
+        """,
+        (profundidade_cm, usuario_id, device_id),
+    )
+    alterados = cursor.rowcount
+    conn.commit()
+
+    row = cursor.execute(
+        """
+        SELECT id, device_id, apelido, profundidade_cm, conectado, criado_em
+        FROM dispositivos
+        WHERE usuario_id = ? AND device_id = ?
+        """,
+        (usuario_id, device_id),
+    ).fetchone()
+    conn.close()
+
+    if alterados == 0 or not row:
+        return jsonify({"erro": "Dispositivo não encontrado."}), 404
+
+    return jsonify({"dispositivo": _serializar_dispositivo(row)}), 200
+
+
+@app.route("/api/dispositivos/<path:device_id>", methods=["DELETE"])
+def excluir_dispositivo(device_id):
+    usuario_id = request.args.get("usuario_id", type=int)
+    device_id = device_id.strip().upper()
+
+    if not usuario_id:
+        return jsonify({"erro": "usuario_id é obrigatório."}), 400
+
+    conn = sqlite3.connect(DB_FILE)
+    cursor = conn.cursor()
+    cursor.execute(
+        "DELETE FROM dispositivos WHERE usuario_id = ? AND device_id = ?",
+        (usuario_id, device_id),
+    )
+    removidos = cursor.rowcount
+    conn.commit()
+    conn.close()
+
+    if removidos == 0:
+        return jsonify({"erro": "Dispositivo não encontrado."}), 404
+
+    return jsonify({"mensagem": "Dispositivo excluído com sucesso.", "device_id": device_id}), 200
 
 
 # ==========================================
@@ -858,26 +1158,35 @@ def auth_github():
 
 @app.route("/api/historico", methods=["GET"])
 def get_historico():
+    device_id = (request.args.get("device_id") or "").strip().upper()
+    if not device_id:
+        return jsonify({"atual": None, "historico": []}), 200
+
     conn = sqlite3.connect(DB_FILE)
     cursor = conn.cursor()
-    cursor.execute("""
-        SELECT timestamp, distancia_cm, luz, nivel, alarme_silenciado, modo_manual, servo_angulo
+    cursor.execute(
+        """
+        SELECT id, timestamp, distancia_cm, luz, nivel, alarme_silenciado, modo_manual, servo_angulo
         FROM leituras
+        WHERE device_id = ?
         ORDER BY id DESC LIMIT 100
-    """)
+        """,
+        (device_id,),
+    )
     rows = cursor.fetchall()
     conn.close()
 
     historico = []
     for r in reversed(rows):
         historico.append({
-            "timestamp": r[0],
-            "distancia_cm": r[1],
-            "luz": r[2],
-            "nivel": r[3],
-            "alarme_silenciado": bool(r[4]),
-            "modo_manual": bool(r[5]),
-            "servo_angulo": r[6],
+            "id": r[0],
+            "timestamp": r[1],
+            "distancia_cm": r[2],
+            "luz": r[3],
+            "nivel": r[4],
+            "alarme_silenciado": bool(r[5]),
+            "modo_manual": bool(r[6]),
+            "servo_angulo": r[7],
         })
 
     atual = historico[-1] if historico else None
@@ -887,24 +1196,30 @@ def get_historico():
 @app.route("/api/comandos", methods=["POST"])
 def enviar_comando():
     dados = request.get_json() or {}
-    comando = dados.get("comando", "").strip().upper()
+    comando = (dados.get("comando") or "").strip().upper()
+    device_id = (dados.get("device_id") or "HS-001").strip().upper()
+
     if comando not in {"MUTE", "SERVO"}:
         return jsonify({"erro": "Comando inválido"}), 400
 
     if mqtt_client_global is None or not mqtt_client_global.is_connected():
         return jsonify({"erro": "Cliente MQTT do servidor ainda está conectando ao broker."}), 503
 
-    info = mqtt_client_global.publish(TOPICO_COMANDOS, payload=comando, qos=1)
+    topico_destino = f"hydromonitor/{device_id}/comandos"
+    info = mqtt_client_global.publish(topico_destino, payload=comando, qos=1)
     if info.rc != mqtt.MQTT_ERR_SUCCESS:
         return jsonify({"erro": f"Falha ao publicar comando MQTT (rc={info.rc})"}), 502
 
     conn = sqlite3.connect(DB_FILE)
     cursor = conn.cursor()
-    cursor.execute("INSERT INTO comandos (comando, executado) VALUES (?, 1)", (comando,))
+    cursor.execute(
+        "INSERT INTO comandos (device_id, comando, executado) VALUES (?, ?, 1)",
+        (device_id, comando),
+    )
     conn.commit()
     conn.close()
 
-    return jsonify({"status": "ok", "comando": comando}), 201
+    return jsonify({"status": "ok", "device_id": device_id, "comando": comando}), 201
 
 
 # ==========================================
