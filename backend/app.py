@@ -2053,7 +2053,7 @@ def api_publica_abastecimento():
         },
         "mananciais": sabesp["sistemas"],
         "regioes": regioes,
-    }), 200
+    }), 200 
 
 
 if __name__ == "__main__":
