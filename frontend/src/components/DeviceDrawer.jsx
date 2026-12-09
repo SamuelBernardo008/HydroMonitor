@@ -102,12 +102,12 @@ export function DeviceDrawer({
     if (resultado?.enviadoMqtt) {
       setFeedbackCalibracao({
         tipo: "ok",
-        texto: `Profundidade (${validacao.profundidade} cm) salva na conta e enviada ao ESP32!`,
+        texto: `Profundidade (${validacao.profundidade} cm) salva na conta e enviada ao HydroSaver!`,
       });
     } else {
       setFeedbackCalibracao({
         tipo: "aviso",
-        texto: "Salvo na sua conta. Conecte ao MQTT para sincronizar com o ESP32.",
+        texto: "Salvo na sua conta. Conecte ao MQTT para sincronizar com o HydroSaver.",
       });
     }
   }
@@ -209,7 +209,7 @@ export function DeviceDrawer({
 
           {dispositivos.length === 0 ? (
             <p className="device-empty">
-              Nenhum dispositivo vinculado a esta conta. Pareie o ID do seu ESP32 abaixo.
+              Nenhum dispositivo vinculado a esta conta. Pareie o ID do seu HydroSaver abaixo.
             </p>
           ) : (
             <div className="device-list">
@@ -298,7 +298,7 @@ export function DeviceDrawer({
 
               <button type="submit" className="btn-device-add">
                 <Save size={15} />
-                <span>Salvar e Enviar ao ESP32</span>
+                <span>Salvar e Enviar ao HydroSaver</span>
               </button>
 
               {feedbackCalibracao && (
@@ -314,7 +314,7 @@ export function DeviceDrawer({
 
               {telemetria?.profundidade_cm != null && (
                 <p className="calibration-hw-status">
-                  Confirmado no ESP32: <b>{telemetria.profundidade_cm} cm</b> de
+                  Confirmado no HydroSaver: <b>{telemetria.profundidade_cm} cm</b> de
                   profundidade.
                 </p>
               )}

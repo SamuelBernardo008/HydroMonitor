@@ -27,6 +27,12 @@ import {
   LayoutDashboard,
   ChevronDown,
   Cpu,
+  Pencil,
+  Camera,
+  Check,
+  X,
+  Trash2,
+  Upload,
 } from "lucide-react";
 import "../themes.css";
 import "./Dashboard.css";
@@ -77,6 +83,47 @@ function calcularPercentual(
   return Math.round(Math.min(100, Math.max(0, bruto)));
 }
 
+function redimensionarImagemParaAvatar(file, tamanho = 256) {
+  return new Promise((resolve, reject) => {
+    if (!file || !file.type.startsWith("image/")) {
+      reject(new Error("Selecione um arquivo de imagem válido (PNG, JPG ou WebP)."));
+      return;
+    }
+
+    if (file.size > 8 * 1024 * 1024) {
+      reject(new Error("A imagem deve ter no máximo 8 MB."));
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Não foi possível ler a imagem."));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error("Arquivo de imagem inválido."));
+      img.onload = () => {
+        const lado = Math.min(img.width, img.height);
+        const sx = (img.width - lado) / 2;
+        const sy = (img.height - lado) / 2;
+
+        const canvas = document.createElement("canvas");
+        canvas.width = tamanho;
+        canvas.height = tamanho;
+        const ctx = canvas.getContext("2d");
+
+        if (!ctx) {
+          reject(new Error("Erro ao processar a imagem."));
+          return;
+        }
+
+        ctx.drawImage(img, sx, sy, lado, lado, 0, 0, tamanho, tamanho);
+        resolve(canvas.toDataURL("image/jpeg", 0.85));
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 const CHART_PALETTES = {
   dark: {
     border: "#2DF5DC",
@@ -120,15 +167,28 @@ function getTopicoComandos(deviceId) {
   return `hydromonitor/${String(deviceId).trim().toUpperCase()}/comandos`;
 }
 
-export default function Dashboard({ usuario, onLogout }) {
+export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
   const notificacaoSuportada =
     typeof window !== "undefined" && "Notification" in window;
+
+  const [perfilUsuario, setPerfilUsuario] = useState(() => ({
+    id: usuario?.id ?? null,
+    nome: usuario?.nome || "Usuário",
+    email: usuario?.email || "",
+    foto_url: usuario?.foto_url || null,
+  }));
 
   const [dispositivos, setDispositivos] = useState([]);
   const [dispositivoAtivo, setDispositivoAtivo] = useState(null);
 
   const [drawerAberto, setDrawerAberto] = useState(false);
   const [menuUsuarioAberto, setMenuUsuarioAberto] = useState(false);
+  const [editandoNome, setEditandoNome] = useState(false);
+  const [novoNomeInput, setNovoNomeInput] = useState("");
+  const [menuFotoAberto, setMenuFotoAberto] = useState(false);
+  const [salvandoPerfil, setSalvandoPerfil] = useState(false);
+  const [erroPerfil, setErroPerfil] = useState("");
+
   const [telemetria, setTelemetria] = useState(null);
   const [historico, setHistorico] = useState([]);
   const [mqttConectado, setMqttConectado] = useState(false);
@@ -146,19 +206,65 @@ export default function Dashboard({ usuario, onLogout }) {
   const estavaCriticoRef = useRef(false);
   const userMenuRef = useRef(null);
   const userHoverTimeoutRef = useRef(null);
+  const fotoInputRef = useRef(null);
+
+  // Sincroniza estado local quando a prop usuario mudar e carrega perfil mais recente do banco
+  useEffect(() => {
+    setPerfilUsuario({
+      id: usuario?.id ?? null,
+      nome: usuario?.nome || "Usuário",
+      email: usuario?.email || "",
+      foto_url: usuario?.foto_url || null,
+    });
+
+    if (!usuario?.id) return;
+
+    let cancelado = false;
+    fetch(`${API_URL}/api/usuarios/${encodeURIComponent(usuario.id)}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelado && data?.usuario) {
+          setPerfilUsuario(data.usuario);
+          onAtualizarUsuario?.(data.usuario);
+        }
+      })
+      .catch(() => {
+        // Mantém os dados recebidos via prop se o backend estiver offline
+      });
+
+    return () => {
+      cancelado = true;
+    };
+  }, [usuario?.id, usuario?.nome, usuario?.email, usuario?.foto_url, onAtualizarUsuario]);
+
+  const fecharMenuUsuario = useCallback(() => {
+    setMenuUsuarioAberto(false);
+    setEditandoNome(false);
+    setMenuFotoAberto(false);
+    setErroPerfil("");
+  }, []);
 
   // --- FECHA O MENU DO USUÁRIO AO CLICAR FORA OU PRESSIONAR ESC ---
   useEffect(() => {
     function handleClickFora(e) {
       if (userMenuRef.current && !userMenuRef.current.contains(e.target)) {
-        setMenuUsuarioAberto(false);
+        fecharMenuUsuario();
       }
     }
 
     function handleEsc(e) {
-      if (e.key === "Escape") {
-        setMenuUsuarioAberto(false);
+      if (e.key !== "Escape") return;
+      if (editandoNome) {
+        setEditandoNome(false);
+        setErroPerfil("");
+        return;
       }
+      if (menuFotoAberto) {
+        setMenuFotoAberto(false);
+        setErroPerfil("");
+        return;
+      }
+      fecharMenuUsuario();
     }
 
     document.addEventListener("mousedown", handleClickFora);
@@ -170,7 +276,7 @@ export default function Dashboard({ usuario, onLogout }) {
         clearTimeout(userHoverTimeoutRef.current);
       }
     };
-  }, []);
+  }, [editandoNome, menuFotoAberto, fecharMenuUsuario]);
 
   function abrirMenuUsuarioHover() {
     if (userHoverTimeoutRef.current) {
@@ -181,9 +287,117 @@ export default function Dashboard({ usuario, onLogout }) {
   }
 
   function fecharMenuUsuarioHover() {
+    if (editandoNome || menuFotoAberto || salvandoPerfil) return;
     userHoverTimeoutRef.current = setTimeout(() => {
-      setMenuUsuarioAberto(false);
+      fecharMenuUsuario();
     }, 150);
+  }
+
+  function iniciarEdicaoNome() {
+    setErroPerfil("");
+    setMenuFotoAberto(false);
+    setNovoNomeInput(perfilUsuario.nome || "");
+    setEditandoNome(true);
+  }
+
+  async function salvarNovoNome(e) {
+    e?.preventDefault();
+    const nomeLimpo = novoNomeInput.trim();
+    if (nomeLimpo.length < 2) {
+      setErroPerfil("Informe um nome com pelo menos 2 caracteres.");
+      return;
+    }
+
+    if (nomeLimpo === (perfilUsuario.nome || "").trim()) {
+      setEditandoNome(false);
+      setErroPerfil("");
+      return;
+    }
+
+    setErroPerfil("");
+    setSalvandoPerfil(true);
+
+    try {
+      if (perfilUsuario.id) {
+        const res = await fetch(
+          `${API_URL}/api/usuarios/${encodeURIComponent(perfilUsuario.id)}/perfil`,
+          {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ nome: nomeLimpo }),
+          }
+        );
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data.erro || "Não foi possível renomear o usuário.");
+        }
+        const atualizado = data.usuario || { ...perfilUsuario, nome: nomeLimpo };
+        setPerfilUsuario(atualizado);
+        onAtualizarUsuario?.(atualizado);
+      } else {
+        const atualizado = { ...perfilUsuario, nome: nomeLimpo };
+        setPerfilUsuario(atualizado);
+        onAtualizarUsuario?.(atualizado);
+      }
+
+      setEditandoNome(false);
+    } catch (err) {
+      setErroPerfil(err.message || "Erro ao salvar o novo nome.");
+    } finally {
+      setSalvandoPerfil(false);
+    }
+  }
+
+  async function persistirFotoPerfil(novaFotoUrl) {
+    setErroPerfil("");
+    setSalvandoPerfil(true);
+
+    try {
+      if (perfilUsuario.id) {
+        const res = await fetch(
+          `${API_URL}/api/usuarios/${encodeURIComponent(perfilUsuario.id)}/perfil`,
+          {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ foto_url: novaFotoUrl }),
+          }
+        );
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data.erro || "Não foi possível atualizar a foto de perfil.");
+        }
+        const atualizado = data.usuario || { ...perfilUsuario, foto_url: novaFotoUrl };
+        setPerfilUsuario(atualizado);
+        onAtualizarUsuario?.(atualizado);
+      } else {
+        const atualizado = { ...perfilUsuario, foto_url: novaFotoUrl };
+        setPerfilUsuario(atualizado);
+        onAtualizarUsuario?.(atualizado);
+      }
+
+      setMenuFotoAberto(false);
+    } catch (err) {
+      setErroPerfil(err.message || "Erro ao salvar a foto de perfil.");
+    } finally {
+      setSalvandoPerfil(false);
+    }
+  }
+
+  async function handleSelecionarFoto(e) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+
+    try {
+      const dataUrl = await redimensionarImagemParaAvatar(file, 256);
+      await persistirFotoPerfil(dataUrl);
+    } catch (err) {
+      setErroPerfil(err.message || "Não foi possível processar a imagem.");
+    }
+  }
+
+  async function handleRemoverFoto() {
+    await persistirFotoPerfil(null);
   }
 
   // --- CARREGA OS DISPOSITIVOS DA CONTA DO USUÁRIO NO BANCO (SQLITE) ---
@@ -817,13 +1031,14 @@ export default function Dashboard({ usuario, onLogout }) {
 
   const registrosRecentesPrimeiro = [...historico].reverse();
 
-  const nomeCompleto = (usuario?.nome || "Usuário").trim();
+  const nomeCompleto = (perfilUsuario?.nome || "Usuário").trim();
   const partesNome = nomeCompleto.split(/\s+/);
   const primeiroNome = partesNome[0];
   const iniciais =
     partesNome.length > 1
       ? `${partesNome[0][0]}${partesNome[partesNome.length - 1][0]}`.toUpperCase()
       : primeiroNome.slice(0, 2).toUpperCase();
+  const fotoPerfil = perfilUsuario?.foto_url || null;
 
   return (
     <div className="app-shell">
@@ -902,30 +1117,169 @@ export default function Dashboard({ usuario, onLogout }) {
             <button
               type="button"
               className={`user-greeting-trigger ${menuUsuarioAberto ? "open" : ""}`}
-              onClick={() => setMenuUsuarioAberto((prev) => !prev)}
+              onClick={() => {
+                if (menuUsuarioAberto) {
+                  fecharMenuUsuario();
+                } else {
+                  setMenuUsuarioAberto(true);
+                }
+              }}
               aria-expanded={menuUsuarioAberto}
               aria-haspopup="menu"
             >
-              <span className="user-avatar-circle">{iniciais}</span>
+              <span className="user-avatar-circle">
+                {fotoPerfil ? (
+                  <img
+                    src={fotoPerfil}
+                    alt={nomeCompleto}
+                    className="user-avatar-img"
+                  />
+                ) : (
+                  iniciais
+                )}
+              </span>
               <span className="user-greeting-text">
                 Olá, <strong>{primeiroNome}</strong>
               </span>
               <ChevronDown size={15} className="user-greeting-chevron" />
             </button>
 
+            <input
+              ref={fotoInputRef}
+              type="file"
+              accept="image/*"
+              className="user-photo-input-hidden"
+              onChange={handleSelecionarFoto}
+            />
+
             {menuUsuarioAberto && (
               <div className="user-dropdown" role="menu">
                 <div className="user-dropdown-header">
-                  <strong>{nomeCompleto}</strong>
-                  {usuario?.email && <span>{usuario.email}</span>}
+                  <button
+                    type="button"
+                    className={`user-dropdown-avatar-btn ${menuFotoAberto ? "active" : ""}`}
+                    onClick={() => {
+                      setErroPerfil("");
+                      setEditandoNome(false);
+                      setMenuFotoAberto((prev) => !prev);
+                    }}
+                    disabled={salvandoPerfil}
+                    title="Clique para trocar a foto de perfil"
+                    aria-label="Trocar foto de perfil"
+                  >
+                    {fotoPerfil ? (
+                      <img
+                        src={fotoPerfil}
+                        alt={nomeCompleto}
+                        className="user-avatar-img"
+                      />
+                    ) : (
+                      <span>{iniciais}</span>
+                    )}
+                    <span className="user-dropdown-avatar-overlay">
+                      <Camera size={16} />
+                    </span>
+                  </button>
+
+                  <div className="user-dropdown-identity">
+                    {editandoNome ? (
+                      <form className="user-rename-form" onSubmit={salvarNovoNome}>
+                        <input
+                          type="text"
+                          className="user-rename-input"
+                          value={novoNomeInput}
+                          onChange={(e) => setNovoNomeInput(e.target.value)}
+                          maxLength={80}
+                          placeholder="Seu nome"
+                          disabled={salvandoPerfil}
+                          autoFocus
+                        />
+                        <button
+                          type="submit"
+                          className="user-rename-action save"
+                          disabled={salvandoPerfil}
+                          title="Salvar nome"
+                          aria-label="Salvar nome"
+                        >
+                          <Check size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          className="user-rename-action cancel"
+                          disabled={salvandoPerfil}
+                          onClick={() => {
+                            setEditandoNome(false);
+                            setErroPerfil("");
+                          }}
+                          title="Cancelar"
+                          aria-label="Cancelar edição do nome"
+                        >
+                          <X size={14} />
+                        </button>
+                      </form>
+                    ) : (
+                      <div className="user-dropdown-name-row">
+                        <strong>{nomeCompleto}</strong>
+                        <button
+                          type="button"
+                          className="user-rename-btn"
+                          onClick={iniciarEdicaoNome}
+                          disabled={salvandoPerfil}
+                          title="Renomear usuário"
+                          aria-label="Renomear usuário"
+                        >
+                          <Pencil size={13} />
+                        </button>
+                      </div>
+                    )}
+
+                    {perfilUsuario?.email && (
+                      <span className="user-dropdown-email">
+                        {perfilUsuario.email}
+                      </span>
+                    )}
+                  </div>
                 </div>
+
+                {menuFotoAberto && (
+                  <div className="user-photo-actions">
+                    <button
+                      type="button"
+                      className="user-photo-action-btn"
+                      disabled={salvandoPerfil}
+                      onClick={() => fotoInputRef.current?.click()}
+                    >
+                      <Upload size={13} />
+                      <span>{fotoPerfil ? "Trocar foto" : "Escolher foto"}</span>
+                    </button>
+
+                    {fotoPerfil && (
+                      <button
+                        type="button"
+                        className="user-photo-action-btn remove"
+                        disabled={salvandoPerfil}
+                        onClick={handleRemoverFoto}
+                        title="Remover foto atual"
+                      >
+                        <Trash2 size={13} />
+                        <span>Remover</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {erroPerfil && (
+                  <div className="user-profile-feedback" role="alert">
+                    {erroPerfil}
+                  </div>
+                )}
 
                 <button
                   type="button"
                   role="menuitem"
                   className="user-dropdown-item"
                   onClick={() => {
-                    setMenuUsuarioAberto(false);
+                    fecharMenuUsuario();
                     setDrawerAberto(true);
                   }}
                 >
@@ -938,7 +1292,7 @@ export default function Dashboard({ usuario, onLogout }) {
                   role="menuitem"
                   className="user-dropdown-item"
                   onClick={() => {
-                    setMenuUsuarioAberto(false);
+                    fecharMenuUsuario();
                     setPaginaAtual((prev) =>
                       prev === "dashboard" ? "mapa-sp" : "dashboard"
                     );
@@ -964,7 +1318,7 @@ export default function Dashboard({ usuario, onLogout }) {
                   role="menuitem"
                   className="user-dropdown-item danger"
                   onClick={() => {
-                    setMenuUsuarioAberto(false);
+                    fecharMenuUsuario();
                     onLogout();
                   }}
                 >
@@ -980,7 +1334,7 @@ export default function Dashboard({ usuario, onLogout }) {
       {paginaAtual === "mapa-sp" ? (
         <div className="map-page-wrapper">
           <MapaSaoPaulo3D
-            usuario={usuario}
+            usuario={perfilUsuario}
             onVoltar={() => setPaginaAtual("dashboard")}
           />
         </div>

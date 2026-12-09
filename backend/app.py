@@ -155,9 +155,18 @@ def init_db():
             nome TEXT NOT NULL,
             email TEXT NOT NULL UNIQUE,
             senha_hash TEXT NOT NULL,
+            foto_url TEXT,
             criado_em TEXT
         )
     """)
+
+    # Migração segura caso o banco antigo não tenha a coluna foto_url
+    colunas_usuarios = [
+        row[1] for row in cursor.execute("PRAGMA table_info(usuarios)").fetchall()
+    ]
+    if "foto_url" not in colunas_usuarios:
+        cursor.execute("ALTER TABLE usuarios ADD COLUMN foto_url TEXT")
+
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS codigos_recuperacao (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -367,10 +376,11 @@ def iniciar_mqtt():
         thread.start()
 
 
-def autenticar_ou_criar_usuario_social(nome, email):
+def autenticar_ou_criar_usuario_social(nome, email, foto_url=None):
     """Localiza o usuário pelo e-mail no SQLite ou cria automaticamente e retorna token + dados."""
     email = email.strip().lower()
     nome = (nome or email.split("@")[0]).strip()
+    foto_inicial = (foto_url or "").strip() or None
     agora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
     conn = sqlite3.connect(DB_FILE)
@@ -378,21 +388,23 @@ def autenticar_ou_criar_usuario_social(nome, email):
     cursor = conn.cursor()
 
     usuario = cursor.execute(
-        "SELECT id, nome, email FROM usuarios WHERE email = ?",
+        "SELECT id, nome, email, foto_url FROM usuarios WHERE email = ?",
         (email,),
     ).fetchone()
 
     if not usuario:
         senha_aleatoria_hash = generate_password_hash(secrets.token_hex(32))
         cursor.execute(
-            "INSERT INTO usuarios (nome, email, senha_hash, criado_em) VALUES (?, ?, ?, ?)",
-            (nome, email, senha_aleatoria_hash, agora),
+            "INSERT INTO usuarios (nome, email, senha_hash, foto_url, criado_em) VALUES (?, ?, ?, ?, ?)",
+            (nome, email, senha_aleatoria_hash, foto_inicial, agora),
         )
         conn.commit()
         user_id = cursor.lastrowid
+        foto_salva = foto_inicial
     else:
         user_id = usuario["id"]
         nome = usuario["nome"]
+        foto_salva = usuario["foto_url"]
 
     conn.close()
 
@@ -403,6 +415,7 @@ def autenticar_ou_criar_usuario_social(nome, email):
             "id": user_id,
             "nome": nome,
             "email": email,
+            "foto_url": foto_salva,
         },
     }
 
@@ -890,7 +903,7 @@ def obter_mananciais_rmsp(forcar_atualizacao: bool = False):
 
 
 # ==========================================
-# ROTAS DE AUTENTICAÇÃO, OAUTH E RECUPERAÇÃO
+# ROTAS DE AUTENTICAÇÃO, PERFIL, OAUTH E RECUPERAÇÃO
 # ==========================================
 
 @app.route("/api/register", methods=["POST"])
@@ -936,7 +949,7 @@ def login():
     conn = sqlite3.connect(DB_FILE)
     conn.row_factory = sqlite3.Row
     usuario = conn.execute(
-        "SELECT id, nome, email, senha_hash FROM usuarios WHERE email = ?",
+        "SELECT id, nome, email, senha_hash, foto_url FROM usuarios WHERE email = ?",
         (email,),
     ).fetchone()
     conn.close()
@@ -952,6 +965,100 @@ def login():
             "id": usuario["id"],
             "nome": usuario["nome"],
             "email": usuario["email"],
+            "foto_url": usuario["foto_url"],
+        },
+    }), 200
+
+
+@app.route("/api/usuarios/<int:usuario_id>", methods=["GET"])
+def obter_perfil_usuario(usuario_id):
+    conn = sqlite3.connect(DB_FILE)
+    conn.row_factory = sqlite3.Row
+    usuario = conn.execute(
+        "SELECT id, nome, email, foto_url FROM usuarios WHERE id = ?",
+        (usuario_id,),
+    ).fetchone()
+    conn.close()
+
+    if not usuario:
+        return jsonify({"erro": "Usuário não encontrado."}), 404
+
+    return jsonify({
+        "usuario": {
+            "id": usuario["id"],
+            "nome": usuario["nome"],
+            "email": usuario["email"],
+            "foto_url": usuario["foto_url"],
+        }
+    }), 200
+
+
+@app.route("/api/usuarios/<int:usuario_id>/perfil", methods=["PATCH"])
+def atualizar_perfil_usuario(usuario_id):
+    dados = request.get_json(silent=True) or {}
+    campos = []
+    valores = []
+
+    if "nome" in dados:
+        novo_nome = (dados.get("nome") or "").strip()
+        if len(novo_nome) < 2 or len(novo_nome) > 80:
+            return jsonify({
+                "erro": "O nome deve ter entre 2 e 80 caracteres."
+            }), 400
+        campos.append("nome = ?")
+        valores.append(novo_nome)
+
+    if "foto_url" in dados:
+        nova_foto = dados.get("foto_url")
+        if nova_foto is None or str(nova_foto).strip() == "":
+            campos.append("foto_url = ?")
+            valores.append(None)
+        else:
+            nova_foto_str = str(nova_foto).strip()
+            if not (
+                nova_foto_str.startswith("data:image/")
+                or nova_foto_str.startswith("https://")
+                or nova_foto_str.startswith("http://")
+            ):
+                return jsonify({"erro": "Formato de imagem inválido."}), 400
+            if len(nova_foto_str) > 700_000:
+                return jsonify({
+                    "erro": "Imagem muito grande. Escolha uma foto menor."
+                }), 413
+            campos.append("foto_url = ?")
+            valores.append(nova_foto_str)
+
+    if not campos:
+        return jsonify({"erro": "Nenhum campo informado para atualização."}), 400
+
+    valores.append(usuario_id)
+
+    conn = sqlite3.connect(DB_FILE)
+    conn.row_factory = sqlite3.Row
+    cursor = conn.cursor()
+    cursor.execute(
+        f"UPDATE usuarios SET {', '.join(campos)} WHERE id = ?",
+        tuple(valores),
+    )
+    alterados = cursor.rowcount
+    conn.commit()
+
+    usuario = cursor.execute(
+        "SELECT id, nome, email, foto_url FROM usuarios WHERE id = ?",
+        (usuario_id,),
+    ).fetchone()
+    conn.close()
+
+    if alterados == 0 or not usuario:
+        return jsonify({"erro": "Usuário não encontrado."}), 404
+
+    return jsonify({
+        "mensagem": "Perfil atualizado com sucesso.",
+        "usuario": {
+            "id": usuario["id"],
+            "nome": usuario["nome"],
+            "email": usuario["email"],
+            "foto_url": usuario["foto_url"],
         },
     }), 200
 
@@ -1077,11 +1184,12 @@ def auth_google():
         google_info = resp.json()
         email = google_info.get("email")
         nome = google_info.get("name")
+        foto = google_info.get("picture")
 
         if not email:
             return jsonify({"erro": "E-mail não retornado pela conta Google."}), 400
 
-        resultado = autenticar_ou_criar_usuario_social(nome, email)
+        resultado = autenticar_ou_criar_usuario_social(nome, email, foto)
         return jsonify(resultado), 200
 
     except Exception as e:
@@ -1127,6 +1235,7 @@ def auth_github():
         gh_user = user_resp.json()
         email = gh_user.get("email")
         nome = gh_user.get("name") or gh_user.get("login")
+        foto = gh_user.get("avatar_url")
 
         if not email:
             emails_resp = http_requests.get(
@@ -1145,7 +1254,7 @@ def auth_github():
         if not email:
             return jsonify({"erro": "Não foi possível obter um e-mail da conta GitHub."}), 400
 
-        resultado = autenticar_ou_criar_usuario_social(nome, email)
+        resultado = autenticar_ou_criar_usuario_social(nome, email, foto)
         return jsonify(resultado), 200
 
     except Exception as e:
