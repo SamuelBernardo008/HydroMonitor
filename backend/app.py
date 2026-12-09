@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 import random
@@ -13,6 +14,7 @@ from email.mime.text import MIMEText
 
 import paho.mqtt.client as mqtt
 import requests as http_requests
+import websockets
 from dotenv import load_dotenv
 from flask import Flask, jsonify, request
 from flask_cors import CORS
@@ -331,9 +333,92 @@ def salvar_leitura_no_banco(device_id, dados):
 
 
 # ==========================================
-# CLIENTE MQTT EM SEGUNDO PLANO
+# CLIENTE MQTT E SERVIDOR WEBSOCKET LOCAL
 # ==========================================
 mqtt_client_global = None
+
+WS_PORT = int(os.environ.get("WS_PORT", 8085))
+ws_clientes = set()
+ws_loop = None
+
+
+def transmitir_telemetria_ws(device_id, topico, dados):
+    """Repassa toda leitura do MQTT imediatamente para a animação do Dashboard."""
+    if ws_loop is None or not ws_clientes:
+        return
+
+    pacote = json.dumps(
+        {
+            "type": "telemetria",
+            "device_id": device_id,
+            "topic": topico,
+            "dados": dados,
+        },
+        ensure_ascii=False,
+    )
+
+    for ws in list(ws_clientes):
+        asyncio.run_coroutine_threadsafe(ws.send(pacote), ws_loop)
+
+
+async def _ws_handler(websocket):
+    ws_clientes.add(websocket)
+    print(f"[WS] Dashboard conectado ({len(ws_clientes)} ativo(s))")
+    try:
+        async for mensagem in websocket:
+            try:
+                pacote = json.loads(mensagem)
+                comando = (pacote.get("comando") or pacote.get("payload") or "").strip().upper()
+                device_id = (pacote.get("device_id") or "").strip().upper()
+                topico = (pacote.get("topic") or "").strip()
+
+                if not device_id and topico.startswith("hydromonitor/"):
+                    partes = topico.split("/")
+                    if len(partes) >= 2:
+                        device_id = partes[1].strip().upper()
+
+                if not device_id:
+                    device_id = "HS-001"
+
+                if comando in {"MUTE", "SERVO"} and mqtt_client_global and mqtt_client_global.is_connected():
+                    topico_destino = topico or f"hydromonitor/{device_id}/comandos"
+                    mqtt_client_global.publish(topico_destino, payload=comando, qos=1)
+
+                    conn = sqlite3.connect(DB_FILE)
+                    cursor = conn.cursor()
+                    cursor.execute(
+                        "INSERT INTO comandos (device_id, comando, executado) VALUES (?, ?, 1)",
+                        (device_id, comando),
+                    )
+                    conn.commit()
+                    conn.close()
+                    print(f"[WS -> MQTT] Comando {comando} enviado para {device_id}")
+            except Exception as err:
+                print(f"[WS] Erro ao processar comando do dashboard: {err}")
+    except websockets.exceptions.ConnectionClosed:
+        pass
+    finally:
+        ws_clientes.discard(websocket)
+        print(f"[WS] Dashboard desconectado ({len(ws_clientes)} ativo(s))")
+
+
+def _loop_ws_worker():
+    global ws_loop
+
+    async def main():
+        global ws_loop
+        ws_loop = asyncio.get_running_loop()
+        async with websockets.serve(_ws_handler, "0.0.0.0", WS_PORT):
+            print(f"[WS] Servidor WebSocket ativo em ws://localhost:{WS_PORT}")
+            await asyncio.Future()
+
+    asyncio.run(main())
+
+
+def iniciar_ws():
+    if os.environ.get("WERKZEUG_RUN_MAIN") == "true" or not app.debug:
+        thread = threading.Thread(target=_loop_ws_worker, daemon=True)
+        thread.start()
 
 
 def on_connect(client, userdata, flags, reason_code, properties=None):
@@ -350,6 +435,8 @@ def on_message(client, userdata, msg):
         device_id = partes[1].strip().upper()
         payload_str = msg.payload.decode("utf-8")
         dados = json.loads(payload_str)
+
+        transmitir_telemetria_ws(device_id, msg.topic, dados)
         salvar_leitura_no_banco(device_id, dados)
     except Exception as e:
         print(f"[MQTT] Erro ao processar telemetria: {e}")
@@ -1575,6 +1662,7 @@ def api_publica_abastecimento():
 
 if __name__ == "__main__":
     iniciar_mqtt()
+    iniciar_ws()
     port = int(os.environ.get("FLASK_PORT", 5000))
     debug = os.environ.get("FLASK_DEBUG", "True").lower() == "true"
     app.run(host="0.0.0.0", port=port, debug=debug)

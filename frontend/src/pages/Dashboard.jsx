@@ -40,9 +40,7 @@ import MapaSaoPaulo3D from "../components/MapaSaoPaulo3D";
 import { DeviceDrawer } from "../components/DeviceDrawer";
 
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5000";
-const MQTT_HOST = import.meta.env.VITE_MQTT_HOST || "test.mosquitto.org";
-const RAW_PORT = Number(import.meta.env.VITE_MQTT_PORT) || 8081;
-const PORTA_WEBSOCKETS = RAW_PORT === 8080 ? 8081 : RAW_PORT;
+const WS_URL = import.meta.env.VITE_WS_URL || "ws://localhost:8085";
 
 const DISTANCIA_CHEIO_CM = 4; // Fixo: distância mínima estável do sensor (100%)
 const PROFUNDIDADE_PADRAO_CM = 28;
@@ -201,12 +199,16 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
 
   const canvasRef = useRef(null);
   const chartRef = useRef(null);
-  const mqttClientRef = useRef(null);
-  const topicoInscritoRef = useRef(null);
+  const wsRef = useRef(null);
+  const dispositivoAtivoRef = useRef(null);
   const estavaCriticoRef = useRef(false);
   const userMenuRef = useRef(null);
   const userHoverTimeoutRef = useRef(null);
   const fotoInputRef = useRef(null);
+
+  useEffect(() => {
+    dispositivoAtivoRef.current = dispositivoAtivo;
+  }, [dispositivoAtivo]);
 
   // Sincroniza estado local quando a prop usuario mudar e carrega perfil mais recente do banco
   useEffect(() => {
@@ -591,50 +593,40 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
     }
   }, [theme]);
 
-  // --- CONEXÃO MQTT ---
+  // --- CONEXÃO WEBSOCKET LOCAL (PONTE COM O BACKEND FLASK/MQTT) ---
   useEffect(() => {
-    if (!window.Paho?.MQTT) return;
-
     let ativo = true;
     let reconnectTimer = null;
-
-    const clientId = "web_" + Math.floor(Math.random() * 100000);
-    const wsPath = MQTT_HOST.includes("emqx") ? "/mqtt" : "";
-    const client = new window.Paho.MQTT.Client(
-      MQTT_HOST,
-      Number(PORTA_WEBSOCKETS),
-      wsPath,
-      clientId
-    );
-    mqttClientRef.current = client;
 
     const agendarReconexao = () => {
       if (!ativo || reconnectTimer) return;
       reconnectTimer = setTimeout(() => {
         reconnectTimer = null;
-        if (ativo && !client.isConnected()) {
+        if (ativo) {
           conectar();
         }
-      }, 4000);
+      }, 2000);
     };
 
     const handleOffline = () => {
-      topicoInscritoRef.current = null;
       if (ativo) {
         setMqttConectado(false);
         setTelemetria(null);
       }
-      try {
-        if (client.isConnected()) {
-          client.disconnect();
+      if (wsRef.current) {
+        try {
+          wsRef.current.close();
+        } catch {
+          // Ignora erro ao encerrar socket offline
         }
-      } catch {
-        // Ignora erro ao encerrar socket offline
       }
     };
 
     const handleOnline = () => {
-      if (ativo && !client.isConnected()) {
+      if (
+        ativo &&
+        (!wsRef.current || wsRef.current.readyState === WebSocket.CLOSED)
+      ) {
         conectar();
       }
     };
@@ -642,51 +634,66 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
     window.addEventListener("offline", handleOffline);
     window.addEventListener("online", handleOnline);
 
-    client.onConnectionLost = (response) => {
-      console.log("Conexão MQTT perdida:", response);
-      topicoInscritoRef.current = null;
-      if (ativo) {
-        setMqttConectado(false);
-        setTelemetria(null);
-        agendarReconexao();
-      }
-    };
-
-    client.onMessageArrived = (message) => {
-      try {
-        const data = JSON.parse(message.payloadString);
-        aplicarLeitura(data);
-      } catch (e) {
-        console.error("Erro ao ler mensagem MQTT:", e);
-      }
-    };
-
     function conectar() {
       if (!ativo || !navigator.onLine) return;
+
+      if (
+        wsRef.current &&
+        (wsRef.current.readyState === WebSocket.OPEN ||
+          wsRef.current.readyState === WebSocket.CONNECTING)
+      ) {
+        return;
+      }
+
       try {
-        const usarSSL =
-          Number(PORTA_WEBSOCKETS) === 8081 || Number(PORTA_WEBSOCKETS) === 8084;
-        client.connect({
-          useSSL: usarSSL,
-          keepAliveInterval: 5,
-          timeout: 5,
-          onSuccess: () => {
-            if (!ativo || !client.isConnected()) return;
-            setMqttConectado(true);
-          },
-          onFailure: (err) => {
-            console.warn("Falha ao conectar MQTT:", err);
-            if (ativo) {
-              setMqttConectado(false);
-              setTelemetria(null);
-              agendarReconexao();
-            }
-          },
-        });
+        const ws = new WebSocket(WS_URL);
+        wsRef.current = ws;
+
+        ws.onopen = () => {
+          if (!ativo) {
+            ws.close();
+            return;
+          }
+          setMqttConectado(true);
+        };
+
+        ws.onmessage = (event) => {
+          if (!ativo) return;
+          try {
+            const pacote = JSON.parse(event.data);
+            if (pacote.type && pacote.type !== "telemetria") return;
+
+            const devAtual = dispositivoAtivoRef.current;
+            if (!devAtual) return;
+
+            const deviceRecebido = String(pacote.device_id || "")
+              .trim()
+              .toUpperCase();
+            if (deviceRecebido && deviceRecebido !== devAtual.id) return;
+
+            const dadosLeitura = pacote.dados ?? pacote;
+            aplicarLeitura(dadosLeitura);
+          } catch (e) {
+            console.error("Erro ao ler mensagem WebSocket:", e);
+          }
+        };
+
+        ws.onerror = (err) => {
+          console.warn("Erro na conexão WebSocket:", err);
+        };
+
+        ws.onclose = () => {
+          if (wsRef.current === ws) {
+            wsRef.current = null;
+          }
+          if (ativo) {
+            setMqttConectado(false);
+            agendarReconexao();
+          }
+        };
       } catch {
         if (ativo) {
           setMqttConectado(false);
-          setTelemetria(null);
           agendarReconexao();
         }
       }
@@ -699,43 +706,16 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
       if (reconnectTimer) clearTimeout(reconnectTimer);
       window.removeEventListener("offline", handleOffline);
       window.removeEventListener("online", handleOnline);
-      topicoInscritoRef.current = null;
-      client.onConnectionLost = () => {};
-      client.onMessageArrived = () => {};
-      try {
-        if (client.isConnected()) {
-          client.disconnect();
+      if (wsRef.current) {
+        try {
+          wsRef.current.close();
+        } catch {
+          // Ignora erro ao encerrar socket
         }
-      } catch {
-        // Ignora erro ao encerrar socket
+        wsRef.current = null;
       }
     };
   }, [aplicarLeitura]);
-
-  // --- INSCRIÇÃO DINÂMICA POR DISPOSITIVO ---
-  useEffect(() => {
-    const client = mqttClientRef.current;
-    if (!client || !mqttConectado || !client.isConnected()) return;
-
-    if (topicoInscritoRef.current) {
-      try {
-        client.unsubscribe(topicoInscritoRef.current);
-      } catch {
-        // Ignora se já desinscrito
-      }
-      topicoInscritoRef.current = null;
-    }
-
-    if (!dispositivoAtivo) return;
-
-    const novoTopico = getTopicoDados(dispositivoAtivo.id);
-    try {
-      client.subscribe(novoTopico);
-      topicoInscritoRef.current = novoTopico;
-    } catch (err) {
-      console.warn("Erro ao inscrever no tópico:", novoTopico, err);
-    }
-  }, [mqttConectado, dispositivoAtivo]);
 
   // --- BUSCA HISTÓRICO DO BANCO DE DADOS (API FLASK) ---
   const carregarHistorico = useCallback(async () => {
@@ -786,22 +766,29 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
     return () => clearInterval(timer);
   }, [carregarHistorico, dispositivoAtivo]);
 
-  // --- ENVIO DE COMANDOS ("MUTE", "SERVO" ou "PROFUNDIDADE:<cm>" VIA MQTT) ---
+  // --- ENVIO DE COMANDOS ("MUTE", "SERVO" ou "PROFUNDIDADE:<cm>" VIA WEBSOCKET -> MQTT) ---
   function enviarComandoParaDispositivo(deviceId, cmd) {
     if (!deviceId) return false;
 
-    const client = mqttClientRef.current;
-    if (!client || !mqttConectado || !client.isConnected()) {
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
       return false;
     }
 
+    const idNormalizado = String(deviceId).trim().toUpperCase();
+
     try {
-      const msg = new window.Paho.MQTT.Message(cmd);
-      msg.destinationName = getTopicoComandos(deviceId);
-      client.send(msg);
+      ws.send(
+        JSON.stringify({
+          device_id: idNormalizado,
+          topic: getTopicoComandos(idNormalizado),
+          comando: cmd,
+          payload: cmd,
+        })
+      );
       return true;
     } catch (err) {
-      console.error("Erro ao enviar comando via MQTT:", err);
+      console.error("Erro ao enviar comando via WebSocket:", err);
       return false;
     }
   }
