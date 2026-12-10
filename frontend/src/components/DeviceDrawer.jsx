@@ -12,9 +12,10 @@ import {
   Power,
   Radio,
   Ruler,
-  Save,
   CheckCircle2,
   AlertCircle,
+  Pencil,
+  Check,
 } from "lucide-react";
 import { ThemeMenu } from "./ThemeMenu";
 import "./DeviceDrawer.css";
@@ -38,6 +39,7 @@ export function DeviceDrawer({
   theme,
   setTheme,
 }) {
+  const [parearAberto, setParearAberto] = useState(false);
   const [novoId, setNovoId] = useState("");
   const [novoNome, setNovoNome] = useState("");
   const [novaProfundidade, setNovaProfundidade] = useState(
@@ -45,14 +47,18 @@ export function DeviceDrawer({
   );
   const [feedbackCadastro, setFeedbackCadastro] = useState(null);
 
+  const [editandoProfundidade, setEditandoProfundidade] = useState(false);
   const [calProfundidade, setCalProfundidade] = useState(
     String(PROFUNDIDADE_PADRAO)
   );
+  const [salvandoProfundidade, setSalvandoProfundidade] = useState(false);
   const [feedbackCalibracao, setFeedbackCalibracao] = useState(null);
 
   useEffect(() => {
     if (!aberto) {
       setFeedbackCadastro(null);
+      setParearAberto(false);
+      setEditandoProfundidade(false);
       return;
     }
     function handleKeyDown(e) {
@@ -63,6 +69,7 @@ export function DeviceDrawer({
   }, [aberto, onFechar]);
 
   useEffect(() => {
+    setEditandoProfundidade(false);
     if (!dispositivoAtivo) {
       setFeedbackCalibracao(null);
       return;
@@ -84,6 +91,23 @@ export function DeviceDrawer({
     return { profundidade: Math.round(profundidade * 10) / 10 };
   }
 
+  function iniciarEdicaoProfundidade() {
+    if (!dispositivoAtivo) return;
+    setCalProfundidade(
+      String(dispositivoAtivo.profundidade ?? PROFUNDIDADE_PADRAO)
+    );
+    setFeedbackCalibracao(null);
+    setEditandoProfundidade(true);
+  }
+
+  function cancelarEdicaoProfundidade() {
+    setCalProfundidade(
+      String(dispositivoAtivo?.profundidade ?? PROFUNDIDADE_PADRAO)
+    );
+    setEditandoProfundidade(false);
+    setFeedbackCalibracao(null);
+  }
+
   async function handleSalvarProfundidade(e) {
     e.preventDefault();
     if (!dispositivoAtivo || !onAtualizarProfundidade) return;
@@ -94,21 +118,28 @@ export function DeviceDrawer({
       return;
     }
 
-    const resultado = await onAtualizarProfundidade(
-      dispositivoAtivo.id,
-      validacao.profundidade
-    );
+    setSalvandoProfundidade(true);
+    try {
+      const resultado = await onAtualizarProfundidade(
+        dispositivoAtivo.id,
+        validacao.profundidade
+      );
 
-    if (resultado?.enviadoMqtt) {
-      setFeedbackCalibracao({
-        tipo: "ok",
-        texto: `Profundidade (${validacao.profundidade} cm) salva na conta e enviada ao HydroSaver!`,
-      });
-    } else {
-      setFeedbackCalibracao({
-        tipo: "aviso",
-        texto: "Salvo na sua conta. Conecte ao MQTT para sincronizar com o HydroSaver.",
-      });
+      setEditandoProfundidade(false);
+
+      if (resultado?.enviadoMqtt) {
+        setFeedbackCalibracao({
+          tipo: "ok",
+          texto: `Profundidade (${validacao.profundidade} cm) salva e enviada ao HydroSaver!`,
+        });
+      } else {
+        setFeedbackCalibracao({
+          tipo: "aviso",
+          texto: `Profundidade (${validacao.profundidade} cm) salva na conta. Conecte ao MQTT para sincronizar com o aparelho.`,
+        });
+      }
+    } finally {
+      setSalvandoProfundidade(false);
     }
   }
 
@@ -140,7 +171,11 @@ export function DeviceDrawer({
     setNovoId("");
     setNovoNome("");
     setNovaProfundidade(String(PROFUNDIDADE_PADRAO));
+    setParearAberto(false);
   }
+
+  const profundidadeAtiva =
+    dispositivoAtivo?.profundidade ?? PROFUNDIDADE_PADRAO;
 
   return (
     <>
@@ -193,11 +228,11 @@ export function DeviceDrawer({
           </div>
         </section>
 
-        {/* Aparência (renderiza seu ThemeMenu original com Padrão + demais temas) */}
+        {/* Aparência (renderiza flutuando para fora do menu lateral via portal) */}
         <section className="drawer-section">
           <h3 className="drawer-section-label">Aparência do Painel</h3>
           <div className="drawer-theme-wrapper">
-            <ThemeMenu theme={theme} setTheme={setTheme} />
+            <ThemeMenu theme={theme} setTheme={setTheme} align="left" />
           </div>
         </section>
 
@@ -209,7 +244,7 @@ export function DeviceDrawer({
 
           {dispositivos.length === 0 ? (
             <p className="device-empty">
-              Nenhum dispositivo vinculado a esta conta. Pareie o ID do seu HydroSaver abaixo.
+              Nenhum dispositivo vinculado a esta conta. Use o botão abaixo para parear um novo dispositivo HydroSaver.
             </p>
           ) : (
             <div className="device-list">
@@ -240,7 +275,7 @@ export function DeviceDrawer({
                           type="button"
                           className="btn-device-toggle connected"
                           onClick={onDesconectar}
-                          title="Pausar monitoramento e gravação no banco"
+                          title="Pausar monitoramento neste painel"
                         >
                           <Power size={13} />
                           <span>Desconectar</span>
@@ -250,7 +285,7 @@ export function DeviceDrawer({
                           type="button"
                           className="btn-device-toggle"
                           onClick={() => onConectar(dev)}
-                          title="Retomar monitoramento e gravação no banco"
+                          title="Ativar monitoramento deste dispositivo"
                         >
                           <Power size={13} />
                           <span>Conectar</span>
@@ -261,7 +296,7 @@ export function DeviceDrawer({
                         type="button"
                         className="btn-device-remove"
                         onClick={() => onRemover(dev.id)}
-                        title="Excluir dispositivo da conta"
+                        title="Remover dispositivo desta conta"
                       >
                         <Trash2 size={14} />
                       </button>
@@ -273,33 +308,72 @@ export function DeviceDrawer({
           )}
         </section>
 
-        {/* Profundidade da caixa d'água do dispositivo ativo */}
+        {/* Profundidade da caixa d'água: edição sob demanda igual ao renomear nome */}
         {dispositivoAtivo && (
           <section className="drawer-section">
             <h3 className="drawer-section-label">Profundidade da Caixa d&apos;Água</h3>
-            <form className="device-form" onSubmit={handleSalvarProfundidade}>
+            <div className="device-form">
               <div className="calibration-header">
                 <Ruler size={15} />
                 <span>{dispositivoAtivo.nome}</span>
               </div>
 
-              <label className="calibration-field">
-                <span>Profundidade total (cm)</span>
-                <input
-                  type="number"
-                  min="10"
-                  max="380"
-                  step="0.5"
-                  value={calProfundidade}
-                  onChange={(e) => setCalProfundidade(e.target.value)}
-                  required
-                />
-              </label>
-
-              <button type="submit" className="btn-device-add">
-                <Save size={15} />
-                <span>Salvar e Enviar ao HydroSaver</span>
-              </button>
+              {editandoProfundidade ? (
+                <form
+                  className="depth-inline-form"
+                  onSubmit={handleSalvarProfundidade}
+                >
+                  <input
+                    type="number"
+                    className="depth-inline-input"
+                    min="10"
+                    max="380"
+                    step="0.5"
+                    value={calProfundidade}
+                    onChange={(e) => setCalProfundidade(e.target.value)}
+                    disabled={salvandoProfundidade}
+                    aria-label="Profundidade total em centímetros"
+                    autoFocus
+                    required
+                  />
+                  <span className="depth-inline-unit">cm</span>
+                  <button
+                    type="submit"
+                    className="depth-inline-action save"
+                    disabled={salvandoProfundidade}
+                    title="Salvar profundidade"
+                    aria-label="Salvar profundidade"
+                  >
+                    <Check size={15} />
+                  </button>
+                  <button
+                    type="button"
+                    className="depth-inline-action cancel"
+                    disabled={salvandoProfundidade}
+                    onClick={cancelarEdicaoProfundidade}
+                    title="Cancelar edição"
+                    aria-label="Cancelar edição"
+                  >
+                    <X size={15} />
+                  </button>
+                </form>
+              ) : (
+                <div className="depth-display-row">
+                  <div className="depth-display-info">
+                    <span>Profundidade calibrada</span>
+                    <strong>{profundidadeAtiva} cm</strong>
+                  </div>
+                  <button
+                    type="button"
+                    className="depth-edit-btn"
+                    onClick={iniciarEdicaoProfundidade}
+                    title="Editar profundidade da caixa"
+                    aria-label="Editar profundidade da caixa"
+                  >
+                    <Pencil size={14} />
+                  </button>
+                </div>
+              )}
 
               {feedbackCalibracao && (
                 <p className={`calibration-feedback ${feedbackCalibracao.tipo}`}>
@@ -320,59 +394,86 @@ export function DeviceDrawer({
               )}
 
               <p className="device-hint">
-                Funciona do protótipo (28 cm) até caixas grandes (até 380 cm). O
-                topo fica fixo em <b>4 cm</b> (limite mínimo do sensor).
+                Aceita de <b>10 cm</b> a <b>380 cm</b> (topo fixo em <b>4 cm</b>).
               </p>
-            </form>
+            </div>
           </section>
         )}
 
-        {/* Cadastro de novo dispositivo por ID */}
+        {/* Botão + largura total que expande para baixo o pareamento */}
         <section className="drawer-section">
-          <h3 className="drawer-section-label">Parear Novo Dispositivo</h3>
-          <form className="device-form" onSubmit={handleSubmit}>
-            <input
-              type="text"
-              placeholder="ID de fábrica (ex: HS-001)"
-              value={novoId}
-              onChange={(e) => setNovoId(e.target.value)}
-              required
-            />
-            <input
-              type="text"
-              placeholder="Apelido (ex: Caixa Principal)"
-              value={novoNome}
-              onChange={(e) => setNovoNome(e.target.value)}
-            />
-            <label className="calibration-field">
-              <span>Profundidade da caixa (cm)</span>
-              <input
-                type="number"
-                min="10"
-                max="380"
-                step="0.5"
-                value={novaProfundidade}
-                onChange={(e) => setNovaProfundidade(e.target.value)}
-                required
-              />
-            </label>
-            <button type="submit" className="btn-device-add">
-              <Plus size={16} />
-              <span>Cadastrar e Conectar</span>
-            </button>
+          <button
+            type="button"
+            className={`btn-pair-expand ${parearAberto ? "open" : ""}`}
+            onClick={() => {
+              setParearAberto((prev) => !prev);
+              setFeedbackCadastro(null);
+            }}
+            aria-expanded={parearAberto}
+          >
+            <span className="btn-pair-expand-icon">
+              <Plus size={18} />
+            </span>
+            <span>Parear novo dispositivo</span>
+          </button>
 
-            {feedbackCadastro && (
-              <p className={`calibration-feedback ${feedbackCadastro.tipo}`}>
-                <AlertCircle size={14} />
-                <span>{feedbackCadastro.texto}</span>
-              </p>
-            )}
+          <div
+            className={`pair-collapse ${parearAberto ? "open" : ""}`}
+            aria-hidden={!parearAberto}
+          >
+            <div className="pair-collapse-inner">
+              <form className="device-form" onSubmit={handleSubmit}>
+                <input
+                  type="text"
+                  placeholder="ID de fábrica (ex: HS-001)"
+                  value={novoId}
+                  onChange={(e) => setNovoId(e.target.value)}
+                  tabIndex={parearAberto ? 0 : -1}
+                  required
+                />
+                <input
+                  type="text"
+                  placeholder="Apelido (ex: Caixa Principal)"
+                  value={novoNome}
+                  onChange={(e) => setNovoNome(e.target.value)}
+                  tabIndex={parearAberto ? 0 : -1}
+                />
+                <label className="calibration-field">
+                  <span>Profundidade da caixa (cm)</span>
+                  <input
+                    type="number"
+                    min="10"
+                    max="380"
+                    step="0.5"
+                    value={novaProfundidade}
+                    onChange={(e) => setNovaProfundidade(e.target.value)}
+                    tabIndex={parearAberto ? 0 : -1}
+                    required
+                  />
+                </label>
+                <button
+                  type="submit"
+                  className="btn-device-add"
+                  tabIndex={parearAberto ? 0 : -1}
+                >
+                  <Plus size={16} />
+                  <span>Cadastrar e Conectar</span>
+                </button>
 
-            <p className="device-hint">
-              Cada ID validado escuta exclusivamente o tópico{" "}
-              <b>hydromonitor/&lt;ID&gt;/dados</b> e grava no banco apenas enquanto estiver conectado.
-            </p>
-          </form>
+                {feedbackCadastro && (
+                  <p className={`calibration-feedback ${feedbackCadastro.tipo}`}>
+                    <AlertCircle size={14} />
+                    <span>{feedbackCadastro.texto}</span>
+                  </p>
+                )}
+
+                <p className="device-hint">
+                  Várias contas podem monitorar o mesmo <b>ID</b> simultaneamente pelo tópico{" "}
+                  <b>hydrosaver/&lt;ID&gt;/dados</b>.
+                </p>
+              </form>
+            </div>
+          </div>
         </section>
       </aside>
     </>

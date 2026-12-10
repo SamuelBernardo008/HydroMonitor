@@ -1,4 +1,5 @@
 import { useState, useEffect, useLayoutEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import {
   ZoomOut,
   ZoomIn,
@@ -24,6 +25,7 @@ export function ThemeMenu({ theme, setTheme, align = "right" }) {
   });
 
   const menuRef = useRef(null);
+  const triggerRef = useRef(null);
   const dropdownRef = useRef(null);
   const lockedZoomRef = useRef(zoom);
   const lockedRectRef = useRef(null);
@@ -31,65 +33,112 @@ export function ThemeMenu({ theme, setTheme, align = "right" }) {
   useEffect(() => {
     const handleResize = () => {
       setScreenWidth(window.innerWidth);
-      // Reancora o popup se a janela mudar de tamanho enquanto estiver aberto
       lockedRectRef.current = null;
     };
     window.addEventListener("resize", handleResize);
     return () => window.removeEventListener("resize", handleResize);
   }, []);
 
-  // Aplica o zoom e mantém o popup travado no mesmo tamanho e posição enquanto estiver aberto
+  // Posiciona o popup fora do fluxo do menu lateral (via portal) e mantém travado durante o zoom
   useLayoutEffect(() => {
     document.documentElement.style.zoom = `${zoom}%`;
     localStorage.setItem("hydrosaver-zoom", String(zoom));
 
-    const el = dropdownRef.current;
-    if (!open || !el) {
+    const triggerEl = triggerRef.current;
+    const dropEl = dropdownRef.current;
+    if (!open || !triggerEl || !dropEl) {
       lockedZoomRef.current = zoom;
       lockedRectRef.current = null;
       return;
     }
 
-    // Momento em que o popup acabou de abrir: salva o zoom e a posição inicial na tela
+    const factor = zoom / 100;
+
     if (!lockedRectRef.current) {
-      el.style.transformOrigin = "top left";
-      el.style.transform = "";
+      const tRect = triggerEl.getBoundingClientRect();
+      const desiredWidth = align === "left" ? Math.max(tRect.width, 310) : 290;
+      const maxCssWidth = (window.innerWidth - 24) / factor;
+      const finalWidth = Math.min(desiredWidth, maxCssWidth);
+
+      let cssLeft =
+        align === "left"
+          ? tRect.left / factor
+          : tRect.right / factor - finalWidth;
+
+      const maxLeft = (window.innerWidth - 12) / factor - finalWidth;
+      cssLeft = Math.max(12 / factor, Math.min(cssLeft, maxLeft));
+
+      let cssTop = (tRect.bottom + 8) / factor;
+
+      dropEl.style.position = "fixed";
+      dropEl.style.width = `${finalWidth}px`;
+      dropEl.style.left = `${cssLeft}px`;
+      dropEl.style.top = `${cssTop}px`;
+      dropEl.style.right = "auto";
+      dropEl.style.zIndex = "2500";
+      dropEl.style.transformOrigin = "top left";
+      dropEl.style.transform = "";
+
+      const dRect = dropEl.getBoundingClientRect();
+      if (dRect.bottom > window.innerHeight - 12) {
+        const overflowY = (dRect.bottom - (window.innerHeight - 12)) / factor;
+        cssTop = Math.max(12 / factor, cssTop - overflowY);
+        dropEl.style.top = `${cssTop}px`;
+      }
+
       lockedZoomRef.current = zoom;
-      lockedRectRef.current = el.getBoundingClientRect();
+      lockedRectRef.current = dropEl.getBoundingClientRect();
       return;
     }
 
-    // Enquanto estiver aberto, compensa a escala e o deslocamento para o botão não fugir do cursor
-    const currentFactor = zoom / 100;
     const scaleRatio = lockedZoomRef.current / zoom;
+    dropEl.style.transformOrigin = "top left";
+    dropEl.style.transform = `scale(${scaleRatio})`;
 
-    el.style.transformOrigin = "top left";
-    el.style.transform = `scale(${scaleRatio})`;
+    const currentRect = dropEl.getBoundingClientRect();
+    const dx = (lockedRectRef.current.left - currentRect.left) / factor;
+    const dy = (lockedRectRef.current.top - currentRect.top) / factor;
 
-    const currentRect = el.getBoundingClientRect();
-    const dx = (lockedRectRef.current.left - currentRect.left) / currentFactor;
-    const dy = (lockedRectRef.current.top - currentRect.top) / currentFactor;
-
-    el.style.transform = `translate(${dx}px, ${dy}px) scale(${scaleRatio})`;
-  }, [zoom, open, screenWidth]);
+    dropEl.style.transform = `translate(${dx}px, ${dy}px) scale(${scaleRatio})`;
+  }, [zoom, open, screenWidth, align]);
 
   useEffect(() => {
+    if (!open) return;
+
     const handleClickOutside = (e) => {
-      if (menuRef.current && !menuRef.current.contains(e.target)) {
+      const clicouNoTrigger =
+        menuRef.current && menuRef.current.contains(e.target);
+      const clicouNoDropdown =
+        dropdownRef.current && dropdownRef.current.contains(e.target);
+      if (!clicouNoTrigger && !clicouNoDropdown) {
         setOpen(false);
       }
     };
+
     const handleEsc = (e) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        setOpen(false);
+      }
+    };
+
+    const handleScroll = (e) => {
+      if (dropdownRef.current && dropdownRef.current.contains(e.target)) {
+        return;
+      }
+      setOpen(false);
     };
 
     document.addEventListener("mousedown", handleClickOutside);
-    document.addEventListener("keydown", handleEsc);
+    document.addEventListener("keydown", handleEsc, true);
+    window.addEventListener("scroll", handleScroll, true);
+
     return () => {
       document.removeEventListener("mousedown", handleClickOutside);
-      document.removeEventListener("keydown", handleEsc);
+      document.removeEventListener("keydown", handleEsc, true);
+      window.removeEventListener("scroll", handleScroll, true);
     };
-  }, []);
+  }, [open]);
 
   const handleZoomOut = () => setZoom((prev) => Math.max(80, prev - 10));
   const handleZoomIn = () => setZoom((prev) => Math.min(130, prev + 10));
@@ -103,7 +152,6 @@ export function ThemeMenu({ theme, setTheme, align = "right" }) {
   const isContrast = currentTheme === "contrast";
   const isComfort = currentTheme === "comfort";
 
-  // Ciclo no mesmo botão: Azul Oceano (Padrão) -> Modo Claro -> Modo Escuro -> Azul Oceano
   const cycleMainTheme = () => {
     if (currentTheme === "ocean") {
       setTheme("light");
@@ -114,17 +162,14 @@ export function ThemeMenu({ theme, setTheme, align = "right" }) {
     }
   };
 
-  // Alterna Alto Contraste (volta para o padrão Azul Oceano se desativar)
   const toggleContrast = () => {
     setTheme(isContrast ? "ocean" : "contrast");
   };
 
-  // Alterna Modo Conforto (volta para o padrão Azul Oceano se desativar)
   const toggleComfort = () => {
     setTheme(isComfort ? "ocean" : "comfort");
   };
 
-  // Textos e ícones dinâmicos para o botão cíclico
   let MainIcon = Sun;
   let mainLabel = "Mudar para Modo Claro";
   let mainDesc = "Atual: Azul Oceano (Padrão)";
@@ -176,28 +221,122 @@ export function ThemeMenu({ theme, setTheme, align = "right" }) {
       : {}),
   };
 
-  const dropdownStyle = {
-    position: "absolute",
-    top: "calc(100% + 10px)",
-    ...(isLeft
-      ? {
-          left: 0,
-          right: "auto",
-          width: "100%",
-        }
-      : {
-          right: 0,
-          left: "auto",
-          width: "290px",
-        }),
-    maxWidth: "calc(100vw - 24px)",
-    zIndex: 1001,
-  };
+  const dropdownContent = open ? (
+    <div
+      ref={dropdownRef}
+      className="theme-menu-dropdown theme-menu-portal"
+      role="menu"
+    >
+      <div className="theme-menu-title">Exibição e Acessibilidade</div>
+
+      <button
+        type="button"
+        role="menuitem"
+        className={`theme-option-btn ${isBaseTheme ? "active" : ""}`}
+        onClick={cycleMainTheme}
+      >
+        <div className="theme-option-info">
+          <span className="theme-option-label">
+            <MainIcon size={16} /> {mainLabel}
+          </span>
+          <span className="theme-option-desc">{mainDesc}</span>
+        </div>
+        {isBaseTheme && <span className="theme-badge-active">Ativo</span>}
+      </button>
+
+      <button
+        type="button"
+        role="menuitem"
+        className={`theme-option-btn ${isContrast ? "active" : ""}`}
+        onClick={toggleContrast}
+      >
+        <div className="theme-option-info">
+          <span className="theme-option-label">
+            <Contrast size={16} /> Alto Contraste
+          </span>
+          <span className="theme-option-desc">
+            Fundo preto, bordas nítidas e leitura máxima
+          </span>
+        </div>
+        {isContrast && <span className="theme-badge-active">Ativo</span>}
+      </button>
+
+      <button
+        type="button"
+        role="menuitem"
+        className={`theme-option-btn ${isComfort ? "active" : ""}`}
+        onClick={toggleComfort}
+      >
+        <div className="theme-option-info">
+          <span className="theme-option-label">
+            <Leaf size={16} /> Modo Conforto
+          </span>
+          <span className="theme-option-desc">
+            Cores quentes suaves para descanso ocular
+          </span>
+        </div>
+        {isComfort && <span className="theme-badge-active">Ativo</span>}
+      </button>
+
+      <div className="theme-menu-divider" />
+
+      <div className="theme-zoom-header">
+        <span className="theme-menu-title" style={{ padding: 0 }}>
+          Zoom da Interface
+        </span>
+        {zoom !== 100 && (
+          <button
+            type="button"
+            className="theme-zoom-reset"
+            onClick={handleZoomReset}
+            title="Restaurar zoom para 100%"
+          >
+            <RotateCcw size={12} />
+            <span>Resetar</span>
+          </button>
+        )}
+      </div>
+
+      <div className="theme-zoom-controls">
+        <button
+          type="button"
+          className="theme-zoom-step"
+          onClick={handleZoomOut}
+          disabled={zoom <= 80}
+          title="Diminuir zoom"
+          aria-label="Diminuir zoom"
+        >
+          <ZoomOut size={16} />
+        </button>
+
+        <button
+          type="button"
+          className="theme-zoom-value"
+          onClick={handleZoomReset}
+          title="Clique para restaurar 100%"
+        >
+          {zoom}%
+        </button>
+
+        <button
+          type="button"
+          className="theme-zoom-step"
+          onClick={handleZoomIn}
+          disabled={zoom >= 130}
+          title="Aumentar zoom"
+          aria-label="Aumentar zoom"
+        >
+          <ZoomIn size={16} />
+        </button>
+      </div>
+    </div>
+  ) : null;
 
   return (
     <div className="theme-menu-wrapper" style={wrapperStyle} ref={menuRef}>
       <div className="theme-dropdown-anchor" style={anchorStyle}>
         <button
+          ref={triggerRef}
           type="button"
           className="theme-menu-trigger"
           style={triggerStyle}
@@ -211,123 +350,11 @@ export function ThemeMenu({ theme, setTheme, align = "right" }) {
           </span>
           {open ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
         </button>
-
-        {open && (
-          <div
-            ref={dropdownRef}
-            className="theme-menu-dropdown"
-            style={dropdownStyle}
-            role="menu"
-          >
-            <div className="theme-menu-title">Exibição e Acessibilidade</div>
-
-            {/* Botão 1 (Cíclico): Azul Oceano (Padrão) -> Modo Claro -> Modo Escuro */}
-            <button
-              type="button"
-              role="menuitem"
-              className={`theme-option-btn ${isBaseTheme ? "active" : ""}`}
-              onClick={cycleMainTheme}
-            >
-              <div className="theme-option-info">
-                <span className="theme-option-label">
-                  <MainIcon size={16} /> {mainLabel}
-                </span>
-                <span className="theme-option-desc">{mainDesc}</span>
-              </div>
-              {isBaseTheme && <span className="theme-badge-active">Ativo</span>}
-            </button>
-
-            {/* Botão 2 (Separado): Alto Contraste */}
-            <button
-              type="button"
-              role="menuitem"
-              className={`theme-option-btn ${isContrast ? "active" : ""}`}
-              onClick={toggleContrast}
-            >
-              <div className="theme-option-info">
-                <span className="theme-option-label">
-                  <Contrast size={16} /> Alto Contraste
-                </span>
-                <span className="theme-option-desc">
-                  Fundo preto, bordas nítidas e leitura máxima
-                </span>
-              </div>
-              {isContrast && <span className="theme-badge-active">Ativo</span>}
-            </button>
-
-            {/* Botão 3 (Separado): Modo Conforto */}
-            <button
-              type="button"
-              role="menuitem"
-              className={`theme-option-btn ${isComfort ? "active" : ""}`}
-              onClick={toggleComfort}
-            >
-              <div className="theme-option-info">
-                <span className="theme-option-label">
-                  <Leaf size={16} /> Modo Conforto
-                </span>
-                <span className="theme-option-desc">
-                  Cores quentes suaves para descanso ocular
-                </span>
-              </div>
-              {isComfort && <span className="theme-badge-active">Ativo</span>}
-            </button>
-
-            <div className="theme-menu-divider" />
-
-            {/* Controles de Zoom integrados ao popup */}
-            <div className="theme-zoom-header">
-              <span className="theme-menu-title" style={{ padding: 0 }}>
-                Zoom da Interface
-              </span>
-              {zoom !== 100 && (
-                <button
-                  type="button"
-                  className="theme-zoom-reset"
-                  onClick={handleZoomReset}
-                  title="Restaurar zoom para 100%"
-                >
-                  <RotateCcw size={12} />
-                  <span>Resetar</span>
-                </button>
-              )}
-            </div>
-
-            <div className="theme-zoom-controls">
-              <button
-                type="button"
-                className="theme-zoom-step"
-                onClick={handleZoomOut}
-                disabled={zoom <= 80}
-                title="Diminuir zoom"
-                aria-label="Diminuir zoom"
-              >
-                <ZoomOut size={16} />
-              </button>
-
-              <button
-                type="button"
-                className="theme-zoom-value"
-                onClick={handleZoomReset}
-                title="Clique para restaurar 100%"
-              >
-                {zoom}%
-              </button>
-
-              <button
-                type="button"
-                className="theme-zoom-step"
-                onClick={handleZoomIn}
-                disabled={zoom >= 130}
-                title="Aumentar zoom"
-                aria-label="Aumentar zoom"
-              >
-                <ZoomIn size={16} />
-              </button>
-            </div>
-          </div>
-        )}
       </div>
+
+      {typeof document !== "undefined" && dropdownContent
+        ? createPortal(dropdownContent, document.body)
+        : null}
     </div>
   );
 }

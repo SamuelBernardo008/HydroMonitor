@@ -157,12 +157,8 @@ const CHART_PALETTES = {
   },
 };
 
-function getTopicoDados(deviceId) {
-  return `hydromonitor/${String(deviceId).trim().toUpperCase()}/dados`;
-}
-
 function getTopicoComandos(deviceId) {
-  return `hydromonitor/${String(deviceId).trim().toUpperCase()}/comandos`;
+  return `hydrosaver/${String(deviceId).trim().toUpperCase()}/comandos`;
 }
 
 export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
@@ -186,6 +182,7 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
   const [menuFotoAberto, setMenuFotoAberto] = useState(false);
   const [salvandoPerfil, setSalvandoPerfil] = useState(false);
   const [erroPerfil, setErroPerfil] = useState("");
+  const [modalLegal, setModalLegal] = useState(null); // "privacidade" | "termos" | null
 
   const [telemetria, setTelemetria] = useState(null);
   const [historico, setHistorico] = useState([]);
@@ -246,7 +243,7 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
     setErroPerfil("");
   }, []);
 
-  // --- FECHA O MENU DO USUÁRIO AO CLICAR FORA OU PRESSIONAR ESC ---
+  // --- FECHA O MENU DO USUÁRIO OU MODAL LEGAL AO CLICAR FORA / PRESSIONAR ESC ---
   useEffect(() => {
     function handleClickFora(e) {
       if (userMenuRef.current && !userMenuRef.current.contains(e.target)) {
@@ -256,6 +253,10 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
 
     function handleEsc(e) {
       if (e.key !== "Escape") return;
+      if (modalLegal) {
+        setModalLegal(null);
+        return;
+      }
       if (editandoNome) {
         setEditandoNome(false);
         setErroPerfil("");
@@ -278,7 +279,7 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
         clearTimeout(userHoverTimeoutRef.current);
       }
     };
-  }, [editandoNome, menuFotoAberto, fecharMenuUsuario]);
+  }, [modalLegal, editandoNome, menuFotoAberto, fecharMenuUsuario]);
 
   function abrirMenuUsuarioHover() {
     if (userHoverTimeoutRef.current) {
@@ -652,16 +653,27 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
         ws.onopen = () => {
           if (!ativo) {
             ws.close();
-            return;
           }
-          setMqttConectado(true);
+          // Aguarda o pacote "mqtt_status" do Python para confirmar se o broker MQTT está online
         };
 
         ws.onmessage = (event) => {
           if (!ativo) return;
           try {
             const pacote = JSON.parse(event.data);
+
+            if (pacote.type === "mqtt_status") {
+              const conectadoBroker = Boolean(pacote.conectado);
+              setMqttConectado(conectadoBroker);
+              if (!conectadoBroker) {
+                setTelemetria(null);
+              }
+              return;
+            }
+
             if (pacote.type && pacote.type !== "telemetria") return;
+
+            setMqttConectado(true);
 
             const devAtual = dispositivoAtivoRef.current;
             if (!devAtual) return;
@@ -688,12 +700,14 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
           }
           if (ativo) {
             setMqttConectado(false);
+            setTelemetria(null);
             agendarReconexao();
           }
         };
       } catch {
         if (ativo) {
           setMqttConectado(false);
+          setTelemetria(null);
           agendarReconexao();
         }
       }
@@ -768,7 +782,7 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
 
   // --- ENVIO DE COMANDOS ("MUTE", "SERVO" ou "PROFUNDIDADE:<cm>" VIA WEBSOCKET -> MQTT) ---
   function enviarComandoParaDispositivo(deviceId, cmd) {
-    if (!deviceId) return false;
+    if (!deviceId || !mqttConectado) return false;
 
     const ws = wsRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) {
@@ -1488,6 +1502,87 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
             </div>
           </section>
         </main>
+      )}
+
+      {/* Rodapé legal (Política de Privacidade e Termos de Uso) */}
+      <footer className="dashboard-legal-footer">
+        <button
+          type="button"
+          className="dashboard-legal-link"
+          onClick={() => setModalLegal("privacidade")}
+        >
+          Política de Privacidade
+        </button>
+        <span className="dashboard-legal-sep" aria-hidden="true">
+          •
+        </span>
+        <button
+          type="button"
+          className="dashboard-legal-link"
+          onClick={() => setModalLegal("termos")}
+        >
+          Termos de Uso
+        </button>
+      </footer>
+
+      {modalLegal && (
+        <div
+          className="dashboard-modal-backdrop"
+          onClick={() => setModalLegal(null)}
+        >
+          <div
+            className="dashboard-modal-card"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="dashboard-legal-modal-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="dashboard-modal-header">
+              <h2 id="dashboard-legal-modal-title">
+                {modalLegal === "privacidade"
+                  ? "Política de Privacidade"
+                  : "Termos de Uso"}
+              </h2>
+              <button
+                type="button"
+                className="dashboard-modal-close"
+                onClick={() => setModalLegal(null)}
+                aria-label="Fechar"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="dashboard-modal-body">
+              {modalLegal === "privacidade" ? (
+                <>
+                  <p>
+                    O <strong>HydroMonitor</strong> coleta apenas os dados
+                    necessários para autenticação (nome e e-mail) e as leituras
+                    de telemetria do reservatório (nível, distância, luminosidade
+                    e estado da válvula).
+                  </p>
+                  <p>
+                    As informações são armazenadas localmente no banco de dados
+                    do sistema e não são compartilhadas com terceiros.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p>
+                    Ao utilizar o <strong>HydroMonitor</strong>, você concorda
+                    em operar os comandos remotos (silenciamento de alarme e
+                    acionamento da válvula) de forma responsável.
+                  </p>
+                  <p>
+                    As regras automáticas de segurança permanecem ativas para
+                    prevenir transbordamento ou operação a seco do reservatório.
+                  </p>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

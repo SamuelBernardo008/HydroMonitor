@@ -41,7 +41,7 @@ SMTP_PASSWORD = os.environ.get("SMTP_PASSWORD", "")
 # ==========================================
 MQTT_BROKER = "test.mosquitto.org"
 MQTT_PORT = 1883
-TOPICO_TELEMETRIA_WILDCARD = "hydromonitor/+/dados"
+TOPICO_TELEMETRIA_WILDCARD = "hydrosaver/+/dados"
 
 # Limiares para registrar apenas mudanças relevantes/bruscas no banco
 LIMIAR_MUDANCA_DISTANCIA_CM = 1.5
@@ -119,9 +119,9 @@ def init_db():
     if total_fabrica == 0:
         agora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         lote_inicial = [
-            ("HS-001", "HydroMonitor v1 (Estação Principal)", "LOTE-2026-01", agora),
-            ("HS-002", "HydroMonitor v1", "LOTE-2026-01", agora),
-            ("HS-003", "HydroMonitor v1", "LOTE-2026-01", agora),
+            ("HS-001", "HydroSaver v1 (Estação Principal)", "LOTE-2026-01", agora),
+            ("HS-002", "HydroSaver v1", "LOTE-2026-01", agora),
+            ("HS-003", "HydroSaver v1", "LOTE-2026-01", agora),
         ]
         cursor.executemany(
             """
@@ -262,7 +262,7 @@ def houve_mudanca_brusca(ultimo_registro, nova_distancia, nova_luz, novo_nivel, 
 
 
 def salvar_leitura_no_banco(device_id, dados):
-    """Grava a telemetria apenas se o dispositivo estiver pareado e com conectado = 1."""
+    """Grava a telemetria se ao menos um usuário estiver conectado ao dispositivo."""
     if not device_id:
         return False
 
@@ -270,7 +270,6 @@ def salvar_leitura_no_banco(device_id, dados):
     conn.row_factory = sqlite3.Row
     cursor = conn.cursor()
 
-    # Trava essencial: se o usuário desconectou ou excluiu o aparelho, não grava no banco
     dispositivo_ativo = cursor.execute(
         "SELECT id FROM dispositivos WHERE device_id = ? AND conectado = 1 LIMIT 1",
         (device_id,),
@@ -343,7 +342,7 @@ ws_loop = None
 
 
 def transmitir_telemetria_ws(device_id, topico, dados):
-    """Repassa toda leitura do MQTT imediatamente para a animação do Dashboard."""
+    """Repassa toda leitura do MQTT imediatamente para todos os dashboards conectados."""
     if ws_loop is None or not ws_clientes:
         return
 
@@ -361,10 +360,29 @@ def transmitir_telemetria_ws(device_id, topico, dados):
         asyncio.run_coroutine_threadsafe(ws.send(pacote), ws_loop)
 
 
+def transmitir_status_mqtt_ws(conectado: bool):
+    """Notifica os dashboards conectados se o backend está ligado ao broker MQTT."""
+    if ws_loop is None or not ws_clientes:
+        return
+
+    pacote = json.dumps(
+        {"type": "mqtt_status", "conectado": bool(conectado)},
+        ensure_ascii=False,
+    )
+
+    for ws in list(ws_clientes):
+        asyncio.run_coroutine_threadsafe(ws.send(pacote), ws_loop)
+
+
 async def _ws_handler(websocket):
     ws_clientes.add(websocket)
     print(f"[WS] Dashboard conectado ({len(ws_clientes)} ativo(s))")
     try:
+        mqtt_ok = bool(mqtt_client_global and mqtt_client_global.is_connected())
+        await websocket.send(
+            json.dumps({"type": "mqtt_status", "conectado": mqtt_ok}, ensure_ascii=False)
+        )
+
         async for mensagem in websocket:
             try:
                 pacote = json.loads(mensagem)
@@ -372,7 +390,7 @@ async def _ws_handler(websocket):
                 device_id = (pacote.get("device_id") or "").strip().upper()
                 topico = (pacote.get("topic") or "").strip()
 
-                if not device_id and topico.startswith("hydromonitor/"):
+                if not device_id and topico.startswith("hydrosaver/"):
                     partes = topico.split("/")
                     if len(partes) >= 2:
                         device_id = partes[1].strip().upper()
@@ -380,18 +398,20 @@ async def _ws_handler(websocket):
                 if not device_id:
                     device_id = "HS-001"
 
-                if comando in {"MUTE", "SERVO"} and mqtt_client_global and mqtt_client_global.is_connected():
-                    topico_destino = topico or f"hydromonitor/{device_id}/comandos"
+                comando_valido = comando in {"MUTE", "SERVO"} or comando.startswith("PROFUNDIDADE:")
+                if comando_valido and mqtt_client_global and mqtt_client_global.is_connected():
+                    topico_destino = topico or f"hydrosaver/{device_id}/comandos"
                     mqtt_client_global.publish(topico_destino, payload=comando, qos=1)
 
-                    conn = sqlite3.connect(DB_FILE)
-                    cursor = conn.cursor()
-                    cursor.execute(
-                        "INSERT INTO comandos (device_id, comando, executado) VALUES (?, ?, 1)",
-                        (device_id, comando),
-                    )
-                    conn.commit()
-                    conn.close()
+                    if comando in {"MUTE", "SERVO"}:
+                        conn = sqlite3.connect(DB_FILE)
+                        cursor = conn.cursor()
+                        cursor.execute(
+                            "INSERT INTO comandos (device_id, comando, executado) VALUES (?, ?, 1)",
+                            (device_id, comando),
+                        )
+                        conn.commit()
+                        conn.close()
                     print(f"[WS -> MQTT] Comando {comando} enviado para {device_id}")
             except Exception as err:
                 print(f"[WS] Erro ao processar comando do dashboard: {err}")
@@ -424,12 +444,18 @@ def iniciar_ws():
 def on_connect(client, userdata, flags, reason_code, properties=None):
     print(f"[MQTT] Conectado ao broker {MQTT_BROKER} (código: {reason_code})")
     client.subscribe(TOPICO_TELEMETRIA_WILDCARD)
+    transmitir_status_mqtt_ws(True)
+
+
+def on_disconnect(client, userdata, disconnect_flags=None, reason_code=None, properties=None):
+    print(f"[MQTT] Desconectado do broker {MQTT_BROKER} (código: {reason_code})")
+    transmitir_status_mqtt_ws(False)
 
 
 def on_message(client, userdata, msg):
     try:
         partes = msg.topic.split("/")
-        if len(partes) != 3 or partes[0] != "hydromonitor" or partes[2] != "dados":
+        if len(partes) != 3 or partes[0] != "hydrosaver" or partes[2] != "dados":
             return
 
         device_id = partes[1].strip().upper()
@@ -446,6 +472,7 @@ def loop_mqtt_worker():
     global mqtt_client_global
     client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
     client.on_connect = on_connect
+    client.on_disconnect = on_disconnect
     client.on_message = on_message
     client.reconnect_delay_set(min_delay=1, max_delay=15)
     mqtt_client_global = client
@@ -550,7 +577,7 @@ def enviar_email_codigo(destinatario, nome, codigo):
 
 
 # ==========================================
-# ROTAS DE DISPOSITIVOS (FÁBRICA + CONTA)
+# ROTAS DE DISPOSITIVOS (FÁBRICA + CONTA 1:N)
 # ==========================================
 
 def _serializar_dispositivo(row):
@@ -595,8 +622,13 @@ def cadastrar_dispositivo():
     device_id = (dados.get("device_id") or "").strip().upper()
     apelido = (dados.get("apelido") or "").strip() or f"Reservatório ({device_id})"
 
+    profundidade_informada = dados.get("profundidade_cm")
     try:
-        profundidade_cm = float(dados.get("profundidade_cm", 28.0))
+        profundidade_cm = (
+            float(profundidade_informada)
+            if profundidade_informada is not None
+            else 28.0
+        )
     except (TypeError, ValueError):
         profundidade_cm = 28.0
 
@@ -622,19 +654,16 @@ def cadastrar_dispositivo():
             "erro": f"Código '{device_id}' não encontrado na base de fábrica. Verifique a etiqueta do aparelho."
         }), 404
 
-    # 2. Impede parear um aparelho já vinculado a outra conta
-    dono_atual = cursor.execute(
-        "SELECT usuario_id FROM dispositivos WHERE device_id = ? AND usuario_id != ?",
-        (device_id, usuario_id),
-    ).fetchone()
+    # 2. Se outra conta já calibrou a profundidade desse reservatório, reaproveita como padrão
+    if profundidade_informada is None:
+        existente = cursor.execute(
+            "SELECT profundidade_cm FROM dispositivos WHERE device_id = ? LIMIT 1",
+            (device_id,),
+        ).fetchone()
+        if existente and existente["profundidade_cm"]:
+            profundidade_cm = float(existente["profundidade_cm"])
 
-    if dono_atual:
-        conn.close()
-        return jsonify({
-            "erro": f"O dispositivo {device_id} já está vinculado a outra conta."
-        }), 409
-
-    # 3. Desconecta os outros aparelhos do usuário e ativa o escolhido
+    # 3. Desconecta os outros aparelhos deste usuário e ativa o escolhido (1:N permitido entre contas)
     cursor.execute(
         "UPDATE dispositivos SET conectado = 0 WHERE usuario_id = ?",
         (usuario_id,),
@@ -731,15 +760,28 @@ def atualizar_profundidade_dispositivo(device_id):
     conn = sqlite3.connect(DB_FILE)
     conn.row_factory = sqlite3.Row
     cursor = conn.cursor()
+
+    vinculo = cursor.execute(
+        """
+        SELECT id FROM dispositivos
+        WHERE usuario_id = ? AND device_id = ?
+        """,
+        (usuario_id, device_id),
+    ).fetchone()
+
+    if not vinculo:
+        conn.close()
+        return jsonify({"erro": "Dispositivo não encontrado para este usuário."}), 404
+
+    # Sincroniza a profundidade física do reservatório para todos os usuários vinculados a ele
     cursor.execute(
         """
         UPDATE dispositivos
         SET profundidade_cm = ?
-        WHERE usuario_id = ? AND device_id = ?
+        WHERE device_id = ?
         """,
-        (profundidade_cm, usuario_id, device_id),
+        (profundidade_cm, device_id),
     )
-    alterados = cursor.rowcount
     conn.commit()
 
     row = cursor.execute(
@@ -751,9 +793,6 @@ def atualizar_profundidade_dispositivo(device_id):
         (usuario_id, device_id),
     ).fetchone()
     conn.close()
-
-    if alterados == 0 or not row:
-        return jsonify({"erro": "Dispositivo não encontrado."}), 404
 
     return jsonify({"dispositivo": _serializar_dispositivo(row)}), 200
 
@@ -1401,7 +1440,7 @@ def enviar_comando():
     if mqtt_client_global is None or not mqtt_client_global.is_connected():
         return jsonify({"erro": "Cliente MQTT do servidor ainda está conectando ao broker."}), 503
 
-    topico_destino = f"hydromonitor/{device_id}/comandos"
+    topico_destino = f"hydrosaver/{device_id}/comandos"
     info = mqtt_client_global.publish(topico_destino, payload=comando, qos=1)
     if info.rc != mqtt.MQTT_ERR_SUCCESS:
         return jsonify({"erro": f"Falha ao publicar comando MQTT (rc={info.rc})"}), 502
