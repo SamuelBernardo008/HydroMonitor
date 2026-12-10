@@ -141,7 +141,7 @@ body,
   box-shadow: 0 0 20px rgba(0, 245, 212, 0.28);
 }
 
-.brand h1 {
+.brand .brand-title {
   margin: 0;
   font-size: 1.32rem;
   font-weight: 800;
@@ -153,7 +153,7 @@ body,
   color: #00f5d4;
 }
 
-.brand p {
+.brand .brand-subtitle {
   margin: 0.12rem 0 0;
   font-size: 0.76rem;
   color: #cbe6ff;
@@ -1324,10 +1324,10 @@ tbody tr:hover {
   color: var(--accent-primary);
 }
 
-[data-theme="dark"] .brand p,
-[data-theme="light"] .brand p,
-[data-theme="contrast"] .brand p,
-[data-theme="comfort"] .brand p {
+[data-theme="dark"] .brand .brand-subtitle,
+[data-theme="light"] .brand .brand-subtitle,
+[data-theme="contrast"] .brand .brand-subtitle,
+[data-theme="comfort"] .brand .brand-subtitle {
   color: var(--text-secondary);
 }
 
@@ -1885,4 +1885,765 @@ tbody tr:hover {
 [data-theme="contrast"] .dashboard-modal-body,
 [data-theme="comfort"] .dashboard-modal-body {
   color: var(--text-secondary);
+}
+
+/* INTEGRAÇÃO VISUAL: reservatório 3D, KPIs e gráfico */
+/* Refinamentos do cilindro 3D */
+.tank-wrapper.tank-3d {
+  width: 192px;
+}
+
+.tank-wrapper.tank-3d .tank-lid {
+  width: 174px;
+  height: 18px;
+  border-radius: 50% / 65%;
+  background: linear-gradient(180deg, rgba(213, 245, 255, 0.40), rgba(72, 200, 255, 0.16) 60%, rgba(125, 211, 252, 0.13));
+  border: 1px solid rgba(211, 242, 255, 0.55);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 4px 12px -5px rgba(0, 16, 40, 0.3);
+  margin-bottom: -7px;
+}
+
+.tank-wrapper.tank-3d .tank-lid::before {
+  width: 46px;
+  height: 7px;
+  margin: -5px auto 0;
+  border-radius: 999px;
+  background: linear-gradient(180deg, rgba(225, 248, 255, 0.8), rgba(125, 211, 252, 0.38));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+
+.tank-wrapper.tank-3d .tank-container {
+  width: 176px;
+  border-radius: 22px / 14px;
+  isolation: isolate;
+  background:
+    linear-gradient(145deg, rgba(220, 247, 255, 0.09), transparent 48%),
+    linear-gradient(180deg, rgba(125, 211, 252, 0.035), rgba(125, 211, 252, 0.075));
+  border: 1px solid rgba(186, 230, 253, 0.44);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    inset 1px 0 0 rgba(255, 255, 255, 0.10),
+    inset -1px 0 0 rgba(255, 255, 255, 0.07),
+    0 12px 26px -15px rgba(0, 10, 32, 0.42);
+}
+
+.tank-glass-rim {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 15px;
+  border-radius: 50%;
+  border-bottom: 1px solid rgba(218, 244, 255, 0.15);
+  background: none;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.tank-glass-specular {
+  position: absolute;
+  top: 12px;
+  bottom: 14px;
+  left: 5px;
+  width: 3px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, transparent, rgba(227, 249, 255, 0.25) 20%, rgba(227, 249, 255, 0.08) 76%, transparent);
+  pointer-events: none;
+  z-index: 4;
+}
+
+/* =========================================================
+   ÁGUA CONTÍNUA, ONDAS E BOLHAS DENTRO DA CAIXA D'ÁGUA
+   ========================================================= */
+.tank-wrapper.tank-3d .tank-water {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  background: transparent;
+  box-shadow: none;
+  transition: height 0.6s cubic-bezier(0.16, 1, 0.3, 1);
+  overflow: visible;
+}
+
+.tank-waves {
+  position: absolute;
+  top: -14px;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  overflow: visible;
+  pointer-events: none;
+  transform: translateZ(0);
+}
+
+.wave {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 200%;
+  height: 100%;
+  fill: currentColor;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  will-change: transform;
+}
+
+.wave-back {
+  color: rgba(2, 105, 161, 0.45);
+  animation: waveMotion 11s linear infinite;
+  z-index: 1;
+}
+
+.wave-mid {
+  color: rgba(14, 165, 233, 0.6);
+  animation: waveMotionReverse 7.5s linear infinite;
+  z-index: 2;
+}
+
+.wave-front {
+  animation: waveMotion 4.8s linear infinite;
+  z-index: 3;
+}
+
+.tank-bubbles {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  z-index: 4;
+  pointer-events: none;
+}
+
+.bubble {
+  position: absolute;
+  bottom: -10px;
+  background: rgba(255, 255, 255, 0.36);
+  border-radius: 50%;
+  animation: riseBubble 4.2s infinite ease-in;
+}
+
+@keyframes waveMotion {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+@keyframes waveMotionReverse {
+  0% {
+    transform: translate3d(-50%, 0, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes riseBubble {
+  0% {
+    transform: translateY(0) translateX(0);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.65;
+  }
+  85% {
+    opacity: 0.35;
+  }
+  100% {
+    transform: translateY(-215px) translateX(12px);
+    opacity: 0;
+  }
+}
+
+.tank-wrapper.tank-3d .tank-percent {
+  position: relative;
+  z-index: 5;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 1.5rem;
+  font-weight: 800;
+  padding: 0.35rem 0.9rem;
+  border-radius: 999px;
+  background: rgba(2, 16, 46, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+}
+
+.tank-wrapper.tank-3d .tank-percent {
+  background: transparent;
+  border: none;
+  font-size: 1.65rem;
+  letter-spacing: -0.02em;
+  text-shadow: 0 2px 12px rgba(2, 14, 38, 0.85);
+}
+
+.chart-title-group {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.chart-title-badge {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: rgba(0, 245, 212, 0.14);
+  border: 1px solid rgba(0, 245, 212, 0.45);
+  color: #00f5d4;
+}
+
+.chart-header h2,
+.chart-title-group h2 {
+  margin: 0;
+  padding-left: 0;
+  border-left: none;
+}
+
+.chart-subtitle {
+  margin: 0.15rem 0 0;
+  font-size: 0.78rem;
+  color: #b8dcff;
+}
+
+.kpi {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding: 1.15rem 1.25rem 1.55rem;
+}
+
+.kpi > *:not(.kpi-sparkline) {
+  position: relative;
+  z-index: 1;
+}
+
+.kpi-sparkline {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  width: 100%;
+  height: 46px;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0.92;
+}
+
+.kpi-sparkline-accent {
+  color: #00f5d4;
+}
+
+.kpi-sparkline-danger {
+  color: #ff2e93;
+}
+
+[data-theme="dark"] .chart-title-group h2,
+[data-theme="light"] .chart-title-group h2,
+[data-theme="contrast"] .chart-title-group h2,
+[data-theme="comfort"] .chart-title-group h2 {
+  border-left: none;
+}
+
+[data-theme="dark"] .chart-title-badge,
+[data-theme="light"] .chart-title-badge,
+[data-theme="contrast"] .chart-title-badge,
+[data-theme="comfort"] .chart-title-badge {
+  background: var(--subcard-bg);
+  border-color: var(--accent-primary);
+  color: var(--accent-primary);
+}
+
+[data-theme="dark"] .chart-subtitle,
+[data-theme="light"] .chart-subtitle,
+[data-theme="contrast"] .chart-subtitle,
+[data-theme="comfort"] .chart-subtitle {
+  color: var(--text-secondary);
+}
+
+[data-theme="dark"] .kpi-sparkline-accent,
+[data-theme="light"] .kpi-sparkline-accent,
+[data-theme="contrast"] .kpi-sparkline-accent,
+[data-theme="comfort"] .kpi-sparkline-accent {
+  color: var(--accent-primary);
+}
+
+[data-theme="dark"] .kpi-sparkline-danger,
+[data-theme="light"] .kpi-sparkline-danger,
+[data-theme="contrast"] .kpi-sparkline-danger,
+[data-theme="comfort"] .kpi-sparkline-danger {
+  color: var(--danger-text);
+}
+
+[data-theme="dark"] .tank-wrapper.tank-3d .tank-container {
+  background: linear-gradient(145deg, rgba(186, 230, 253, 0.08), transparent 55%), rgba(125, 211, 252, 0.035);
+  border-color: rgba(186, 230, 253, 0.35);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10), 0 10px 24px -16px rgba(0, 0, 0, 0.5);
+}
+
+[data-theme="light"] .tank-wrapper.tank-3d .tank-container {
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.55), rgba(186, 230, 253, 0.12) 65%), rgba(125, 211, 252, 0.06);
+  border-color: rgba(2, 132, 199, 0.40);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.75), 0 10px 24px -16px rgba(15, 45, 75, 0.25);
+}
+
+[data-theme="light"] .tank-wrapper.tank-3d .tank-percent,
+[data-theme="comfort"] .tank-wrapper.tank-3d .tank-percent {
+  text-shadow: 0 1px 6px rgba(255, 255, 255, 0.85);
+}
+
+[data-theme="comfort"] .tank-wrapper.tank-3d .tank-lid {
+  background: linear-gradient(180deg, rgba(125, 179, 168, 0.45), rgba(75, 135, 123, 0.16));
+  border-color: rgba(59, 122, 87, 0.50);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+
+[data-theme="comfort"] .tank-wrapper.tank-3d .tank-container {
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.42), rgba(111, 143, 128, 0.06) 70%);
+  border-color: rgba(75, 115, 100, 0.46);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.60), 0 10px 24px -16px rgba(45, 65, 55, 0.20);
+}
+
+[data-theme="contrast"] .tank-wrapper.tank-3d .tank-lid {
+  background: #ffd600;
+  border: 2px solid #ffffff;
+  box-shadow: none;
+}
+
+[data-theme="contrast"] .tank-wrapper.tank-3d .tank-container {
+  background: #000000;
+  border: 2px solid #ffffff;
+  box-shadow: none;
+}
+
+[data-theme="contrast"] .tank-glass-rim,
+[data-theme="contrast"] .tank-glass-specular {
+  display: none;
+}
+
+[data-theme="contrast"] .tank-wrapper.tank-3d .tank-percent {
+  background: #000000;
+  border: 2px solid #ffd600;
+  text-shadow: none;
+}
+
+[data-theme="dark"] .tank-water,
+[data-theme="light"] .tank-water,
+[data-theme="contrast"] .tank-water,
+[data-theme="comfort"] .tank-wrapper.tank-3d .tank-water {
+  background: transparent;
+  box-shadow: none;
+}
+
+[data-theme="dark"] {
+  --wave-top: #38bdf8;
+  --wave-mid-fill: #0284c7;
+  --wave-bottom: #0369a1;
+}
+[data-theme="dark"] .wave-mid {
+  color: rgba(2, 132, 199, 0.55);
+}
+[data-theme="dark"] .wave-back {
+  color: rgba(3, 105, 161, 0.4);
+}
+
+[data-theme="light"] {
+  --wave-top: #38bdf8;
+  --wave-mid-fill: #0ea5e9;
+  --wave-bottom: #0284c7;
+}
+[data-theme="light"] .wave-mid {
+  color: rgba(2, 132, 199, 0.55);
+}
+[data-theme="light"] .wave-back {
+  color: rgba(3, 105, 161, 0.35);
+}
+
+[data-theme="contrast"] {
+  --wave-top: #00ffff;
+  --wave-mid-fill: #00b8d4;
+  --wave-bottom: #006064;
+}
+[data-theme="contrast"] .wave-mid {
+  color: rgba(0, 255, 255, 0.45);
+}
+[data-theme="contrast"] .wave-back {
+  color: rgba(0, 255, 255, 0.25);
+}
+
+[data-theme="comfort"] {
+  --wave-top: #5ea396;
+  --wave-mid-fill: #3d7d71;
+  --wave-bottom: #265950;
+}
+[data-theme="comfort"] .wave-mid {
+  color: rgba(54, 125, 112, 0.55);
+}
+[data-theme="comfort"] .wave-back {
+  color: rgba(35, 89, 80, 0.4);
+}
+
+[data-theme="comfort"] .bubble {
+  background: rgba(253, 250, 242, 0.45);
+}
+
+[data-theme="dark"] .tank-percent,
+[data-theme="light"] .tank-percent,
+[data-theme="contrast"] .tank-percent,
+[data-theme="comfort"] .tank-wrapper.tank-3d .tank-percent {
+  background: var(--tank-pill-bg, var(--menu-bg));
+  border-color: var(--tank-pill-border, var(--subcard-border));
+  color: var(--tank-pill-text, var(--text-primary));
+}
+
+[data-theme="dark"] .tank-wrapper.tank-3d .tank-percent,
+[data-theme="light"] .tank-wrapper.tank-3d .tank-percent,
+[data-theme="comfort"] .tank-wrapper.tank-3d .tank-percent {
+  background: transparent;
+  border: none;
+}
+
+
+/* Ajustes locais de integração: manter altura do nível, legibilidade e acessibilidade. */
+.tank-waves { top: 0; }
+.chart-card .chart-title-group h2 { padding-left: 0; border-left: none; }
+[data-theme="light"] .tank-wrapper.tank-3d .tank-percent,
+[data-theme="comfort"] .tank-wrapper.tank-3d .tank-percent {
+  background: var(--menu-bg); border: 1px solid var(--subcard-border); text-shadow: none;
+}
+@media (max-width: 720px) {
+  .chart-card .chart-header { align-items: flex-start; flex-direction: column; }
+  .chart-card .chart-controls { width: 100%; }
+  .chart-card .chart-period-group { flex-wrap: wrap; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tank-wrapper.tank-3d .wave, .tank-wrapper.tank-3d .bubble { animation: none; }
+  .tank-wrapper.tank-3d .bubble { display: none; }
+  .tank-wrapper.tank-3d .tank-water, .tank-wrapper.tank-3d .tank-lid { transition: none; }
+}
+
+
+/* =========================================================
+   AJUSTES V2 — rodapé flutuante, cápsula liquid glass e
+   ondas dos KPIs alinhadas à paleta HydroMonitor
+   ========================================================= */
+
+:root {
+  --hm-aqua: #00f5d4;
+  --hm-sky: #48c8ff;
+  --hm-azure: #2f86ff;
+  --hm-cobalt: #4d66ff;
+  --hm-navy: #00142f;
+  --hm-pink: #ff2e93;
+}
+
+.dashboard-legal-footer {
+  width: fit-content;
+  max-width: calc(100% - 2rem);
+  margin: 2rem auto 0;
+  padding: 0.2rem 0.35rem;
+  border-top: none;
+  background: transparent;
+  box-shadow: none;
+  gap: 0.45rem;
+}
+
+.dashboard-legal-link {
+  padding: 0.42rem 0.75rem;
+  border-radius: 999px;
+  color: #dceeff;
+  background: rgba(255, 255, 255, 0.04);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.dashboard-legal-link:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.dashboard-legal-sep {
+  opacity: 0.55;
+}
+
+/* Vidro discreto, inspirado na interface do iOS. */
+.tank-wrapper.tank-3d .tank-container .tank-percent {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 76px;
+  padding: 0.48rem 0.85rem;
+  border-radius: 17px;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 1.5rem;
+  font-weight: 800;
+  line-height: 1.15;
+  letter-spacing: -0.035em;
+  color: #fff;
+  background: rgba(3, 25, 57, 0.43);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow: 0 4px 14px rgba(0, 14, 40, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(14px) saturate(150%);
+  -webkit-backdrop-filter: blur(14px) saturate(150%);
+  text-shadow: 0 1px 4px rgba(0, 10, 30, 0.36);
+}
+
+[data-theme="comfort"] .tank-wrapper.tank-3d .tank-container .tank-percent {
+  background: rgba(29, 58, 51, 0.76);
+}
+
+[data-theme="contrast"] .tank-wrapper.tank-3d .tank-container .tank-percent {
+  background: #000;
+  border: 2px solid #ffd600;
+  color: #fff;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  text-shadow: none;
+}
+
+/* Uma única cor por indicador: ícone, contorno, fundo e onda. */
+.kpi-dist { --kpi-tone: var(--hm-aqua); }
+.kpi-luz { --kpi-tone: var(--hm-sky); }
+.kpi-alarme { --kpi-tone: var(--hm-pink); }
+.kpi-manual { --kpi-tone: var(--hm-azure); }
+.kpi-valve { --kpi-tone: var(--hm-cobalt); }
+
+.kpis .kpi .kpi-icon {
+  color: var(--kpi-tone, var(--hm-aqua));
+  background: color-mix(in srgb, var(--kpi-tone, var(--hm-aqua)) 15%, transparent);
+  border-color: color-mix(in srgb, var(--kpi-tone, var(--hm-aqua)) 42%, transparent);
+}
+
+.kpis .kpi .kpi-sparkline {
+  color: var(--kpi-tone, var(--hm-aqua));
+}
+
+/* Tons adaptados aos fundos claros e ao tema de conforto. */
+[data-theme="light"] .kpis {
+  --hm-aqua: #087e75;
+  --hm-sky: #0879ad;
+  --hm-azure: #2466c6;
+  --hm-cobalt: #4352ce;
+  --hm-pink: #c51d72;
+}
+
+[data-theme="comfort"] .kpis {
+  --hm-aqua: #387d70;
+  --hm-sky: #427c92;
+  --hm-azure: #4d70a6;
+  --hm-cobalt: #595a99;
+  --hm-pink: #a53e70;
+}
+
+[data-theme="contrast"] .kpis {
+  --hm-aqua: #00ffff;
+  --hm-sky: #8de2ff;
+  --hm-azure: #75b6ff;
+  --hm-cobalt: #a0aaff;
+  --hm-pink: #ff75b9;
+}
+
+[data-theme="contrast"] .kpis .kpi .kpi-icon {
+  background: #000;
+  border-color: var(--kpi-tone);
+}
+
+@media (max-width: 640px) {
+  .dashboard-legal-footer {
+    max-width: calc(100% - 1.25rem);
+    gap: 0.35rem;
+  }
+
+  .dashboard-legal-link {
+    font-size: 0.76rem;
+    padding: 0.38rem 0.62rem;
+  }
+
+  .tank-wrapper.tank-3d .tank-container .tank-percent {
+    min-width: 70px;
+    font-size: 1.35rem;
+  }
+}
+
+
+/* =========================================================
+   V4 — HEADER COMPACTO E GRID MOBILE SEM ESPAÇO VAZIO
+   ========================================================= */
+@media (max-width: 900px) {
+  .main-header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0.4rem;
+    margin-bottom: 1.5rem;
+    padding: 0.5rem 0.6rem;
+    border-radius: 18px;
+  }
+
+  .main-header .header-left,
+  .main-header .brand {
+    min-width: 0;
+    gap: 0.45rem;
+  }
+
+  .main-header .brand .brand-title {
+    font-size: clamp(0.75rem, 3.4vw, 1.12rem);
+    letter-spacing: 0.015em;
+    white-space: nowrap;
+  }
+
+  .main-header .brand .brand-subtitle,
+  .main-header .btn-mapa-sp > span,
+  .main-header .user-greeting-text,
+  .main-header .user-greeting-chevron {
+    display: none;
+  }
+
+  .main-header .header-right {
+    flex-wrap: nowrap;
+    justify-content: flex-end;
+    gap: 0.35rem;
+  }
+
+  .main-header .btn-drawer-trigger,
+  .main-header .btn-mapa-sp,
+  .main-header .user-greeting-trigger {
+    flex: 0 0 44px;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    display: inline-flex;
+    justify-content: center;
+    align-items: center;
+  }
+
+  .main-header .btn-mapa-sp {
+    border-radius: 13px;
+  }
+
+  .main-header .btn-mapa-sp > svg {
+    width: 20px;
+    height: 20px;
+    flex-shrink: 0;
+  }
+
+  .main-header .user-avatar-circle {
+    width: 34px;
+    height: 34px;
+    font-size: 0.78rem;
+  }
+
+  .main-header .user-dropdown {
+    right: 0;
+    width: min(310px, calc(100vw - 40px));
+    min-width: 0;
+    max-width: calc(100vw - 40px);
+  }
+
+  .main-header .user-dropdown::before {
+    right: 16px;
+  }
+}
+
+@media (max-width: 540px) {
+  /* O nome da marca já identifica o sistema; evita duplicação no mobile. */
+  .main-header .brand-mark {
+    display: none;
+  }
+}
+
+@media (max-width: 720px) {
+  .kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .kpis > .kpi {
+    min-width: 0;
+  }
+
+  /* Só expande o último indicador se estiver sozinho na linha. */
+  .kpis > .kpi:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 360px) {
+  .main-header {
+    margin-left: 0.5rem;
+    margin-right: 0.5rem;
+    padding-inline: 0.4rem;
+    gap: 0.25rem;
+  }
+
+  .main-header .header-left,
+  .main-header .header-right {
+    gap: 0.25rem;
+  }
+}
+
+
+/* =========================================================
+   V6 — MARCA CLICÁVEL E FILTRO DO TEMA CONFORTO
+   ========================================================= */
+.main-header button.brand {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  border-radius: 13px;
+  min-height: 44px;
+}
+
+.brand-copy,
+.brand-title,
+.brand-subtitle {
+  display: block;
+}
+
+.main-header button.brand:focus-visible {
+  outline: 2px solid var(--accent-primary, #00f5d4);
+  outline-offset: 4px;
+}
+
+/* Tons de areia e verde suave, sem o ciano neon do tema Ocean. */
+[data-theme="comfort"] .chart-period-group {
+  background: #e7e4d9;
+  border: 1px solid #c8d0c0;
+}
+
+[data-theme="comfort"] .chart-period-btn {
+  color: #405b52;
+}
+
+[data-theme="comfort"] .chart-period-btn:hover:not(.active) {
+  color: #21584d;
+  background: rgba(42, 111, 99, 0.10);
+}
+
+[data-theme="comfort"] .chart-period-btn.active {
+  color: #ffffff;
+  background: #2a6f63;
+}
+
+[data-theme="comfort"] .chart-period-btn:focus-visible {
+  outline: 2px solid #2a6f63;
+  outline-offset: 2px;
 }

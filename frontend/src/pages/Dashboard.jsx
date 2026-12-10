@@ -93,6 +93,45 @@ function calcularPercentual(
   return Math.round(Math.min(100, Math.max(0, bruto)));
 }
 
+function KpiWaveDecoration({ tone = "accent", id }) {
+  const gradId = `kpi-wave-grad-${id}`;
+
+  return (
+    <svg
+      className={`kpi-sparkline kpi-sparkline-${tone}`}
+      viewBox="0 0 180 48"
+      preserveAspectRatio="none"
+      aria-hidden="true"
+    >
+      <defs>
+        <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="currentColor" stopOpacity="0.34" />
+          <stop offset="100%" stopColor="currentColor" stopOpacity="0.03" />
+        </linearGradient>
+      </defs>
+      {/* Onda secundária suave ao fundo */}
+      <path
+        d="M 0 38 C 35 28, 65 44, 105 26 C 135 14, 160 24, 180 18 L 180 48 L 0 48 Z"
+        fill="currentColor"
+        fillOpacity="0.12"
+      />
+      {/* Preenchimento gradiente da onda principal */}
+      <path
+        d="M 0 42 C 42 40, 72 16, 112 24 C 142 30, 162 12, 180 14 L 180 48 L 0 48 Z"
+        fill={`url(#${gradId})`}
+      />
+      {/* Linha brilhante da onda principal */}
+      <path
+        d="M 0 42 C 42 40, 72 16, 112 24 C 142 30, 162 12, 180 14"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
 function redimensionarImagemParaAvatar(file, tamanho = 256) {
   return new Promise((resolve, reject) => {
     if (!file || !file.type.startsWith("image/")) {
@@ -1019,17 +1058,23 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
             <Menu size={20} />
           </button>
 
-          <div className="brand">
-            <span className="brand-mark">
+          <button
+            type="button"
+            className="brand"
+            onClick={() => setPaginaAtual("dashboard")}
+            aria-label="HydroMonitor — ir para o dashboard"
+            title="Ir para o dashboard"
+          >
+            <span className="brand-mark" aria-hidden="true">
               <Droplets size={22} />
             </span>
-            <div>
-              <h1>
+            <span className="brand-copy">
+              <span className="brand-title">
                 HYDRO<span className="header-accent">MONITOR</span>
-              </h1>
-              <p>Monitoramento hídrico em tempo real</p>
-            </div>
-          </div>
+              </span>
+              <span className="brand-subtitle">Monitoramento hídrico em tempo real</span>
+            </span>
+          </button>
         </div>
 
         <div className="header-right">
@@ -1037,6 +1082,8 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
             <button
               type="button"
               className="btn-mapa-sp"
+              aria-label="Mapa SP e API Pública"
+              title="Mapa SP e API Pública"
               onClick={() => setPaginaAtual("mapa-sp")}
             >
               <MapPin size={15} />
@@ -1046,6 +1093,8 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
             <button
               type="button"
               className="btn-mapa-sp"
+              aria-label="Painel Principal"
+              title="Painel Principal"
               onClick={() => setPaginaAtual("dashboard")}
             >
               <LayoutDashboard size={15} />
@@ -1057,8 +1106,12 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
           <div
             ref={userMenuRef}
             className="user-menu-wrapper"
-            onMouseEnter={abrirMenuUsuarioHover}
-            onMouseLeave={fecharMenuUsuarioHover}
+            onPointerEnter={(e) => {
+              if (e.pointerType === "mouse") abrirMenuUsuarioHover();
+            }}
+            onPointerLeave={(e) => {
+              if (e.pointerType === "mouse") fecharMenuUsuarioHover();
+            }}
           >
             <button
               type="button"
@@ -1070,6 +1123,7 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
                   setMenuUsuarioAberto(true);
                 }
               }}
+              aria-label={`Menu de perfil de ${nomeCompleto}`}
               aria-expanded={menuUsuarioAberto}
               aria-haspopup="menu"
             >
@@ -1293,10 +1347,75 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
               <span>{bannerTexto}</span>
             </div>
 
-            <div className="tank-wrapper">
+            <div className="tank-wrapper tank-3d">
               <div className={`tank-lid ${telemetria && tampaAberta ? "open" : ""}`} />
               <div className="tank-container">
-                <div className="tank-water" style={{ height: `${percent}%` }} />
+                <div className="tank-water" style={{ height: `${percent}%` }}>
+                  {percent > 0 && (
+                    <div className="tank-waves" aria-hidden="true">
+                      <svg
+                        className="wave wave-back"
+                        viewBox="0 0 1200 300"
+                        preserveAspectRatio="none"
+                      >
+                        <path d="M0,12 C150,24 300,0 450,12 C525,18 562,15 600,12 C750,24 900,0 1050,12 C1125,18 1162,15 1200,12 L1200,300 L0,300 Z" />
+                      </svg>
+                      <svg
+                        className="wave wave-mid"
+                        viewBox="0 0 1200 300"
+                        preserveAspectRatio="none"
+                      >
+                        <path d="M0,10 C150,0 300,22 450,10 C525,5 562,7 600,10 C750,0 900,22 1050,10 C1125,5 1162,7 1200,10 L1200,300 L0,300 Z" />
+                      </svg>
+                      <svg
+                        className="wave wave-front"
+                        viewBox="0 0 1200 300"
+                        preserveAspectRatio="none"
+                      >
+                        <defs>
+                          <linearGradient id="waterFillGrad" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="0%" stopColor="var(--wave-top, #00f5d4)" />
+                            <stop offset="55%" stopColor="var(--wave-mid-fill, #0ea5e9)" />
+                            <stop offset="100%" stopColor="var(--wave-bottom, #0369a1)" />
+                          </linearGradient>
+                        </defs>
+                        <path
+                          fill="url(#waterFillGrad)"
+                          d="M0,14 C150,4 300,24 450,14 C525,9 562,11 600,14 C750,4 900,24 1050,14 C1125,9 1162,11 1200,14 L1200,300 L0,300 Z"
+                        />
+                      </svg>
+                    </div>
+                  )}
+
+                  {percent > 5 && (
+                    <div className="tank-bubbles" aria-hidden="true">
+                      <span
+                        className="bubble"
+                        style={{ left: "16%", animationDelay: "0s", width: "6px", height: "6px" }}
+                      />
+                      <span
+                        className="bubble"
+                        style={{ left: "34%", animationDelay: "1.4s", width: "8px", height: "8px" }}
+                      />
+                      <span
+                        className="bubble"
+                        style={{ left: "54%", animationDelay: "0.6s", width: "5px", height: "5px" }}
+                      />
+                      <span
+                        className="bubble"
+                        style={{ left: "72%", animationDelay: "2.1s", width: "7px", height: "7px" }}
+                      />
+                      <span
+                        className="bubble"
+                        style={{ left: "86%", animationDelay: "1.1s", width: "5px", height: "5px" }}
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {/* Camadas de vidro 3D cilíndrico */}
+                <div className="tank-glass-rim" aria-hidden="true" />
+                <div className="tank-glass-specular" aria-hidden="true" />
                 <span className="tank-percent">{percent}%</span>
               </div>
             </div>
@@ -1329,7 +1448,17 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
           {/* Gráfico */}
           <section className="card chart-card">
             <div className="chart-header">
-              <h2>Histórico da distância</h2>
+              <div className="chart-title-group">
+                <span className="chart-title-badge" aria-hidden="true">
+                  <BarChart3 size={18} />
+                </span>
+                <div>
+                  <h2>Histórico da distância</h2>
+                  <p className="chart-subtitle">
+                    Acompanhe a variação da distância ao longo do tempo
+                  </p>
+                </div>
+              </div>
               <div className="chart-controls">
                 <div className="chart-period-group" role="group" aria-label="Filtrar até 100 leituras por período">
                   {PERIODOS_GRAFICO.map((p) => (
@@ -1360,17 +1489,19 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
 
           {/* Leituras ao vivo */}
           <section className="kpis">
-            <div className="card kpi">
+            <div className="card kpi kpi-dist">
               <Ruler size={18} className="kpi-icon" />
               <span>Distância</span>
               <strong>{telemetria ? `${telemetria.distancia_cm} cm` : "-- cm"}</strong>
+              <KpiWaveDecoration id="dist" tone="aqua" />
             </div>
-            <div className="card kpi">
+            <div className="card kpi kpi-luz">
               <Sun size={18} className="kpi-icon" />
               <span>Luminosidade</span>
               <strong>{telemetria ? telemetria.luz : "--"}</strong>
+              <KpiWaveDecoration id="luz" tone="sky" />
             </div>
-            <div className={`card kpi ${telemetria?.alarme_silenciado ? "kpi-alert" : ""}`}>
+            <div className={`card kpi kpi-alarme ${telemetria?.alarme_silenciado ? "kpi-alert" : ""}`}>
               {telemetria?.alarme_silenciado ? (
                 <BellOff size={18} className="kpi-icon" />
               ) : (
@@ -1380,16 +1511,19 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
               <strong>
                 {!telemetria ? "--" : telemetria.alarme_silenciado ? "Silenciado" : "Ativo"}
               </strong>
+              <KpiWaveDecoration id="alarme" tone={telemetria?.nivel === 3 && !telemetria?.alarme_silenciado ? "danger" : "pink"} />
             </div>
-            <div className="card kpi">
+            <div className="card kpi kpi-manual">
               <Hand size={18} className="kpi-icon" />
               <span>Modo manual</span>
               <strong>{telemetria ? (telemetria.modo_manual ? "Sim" : "Não") : "--"}</strong>
+              <KpiWaveDecoration id="manual" tone="azure" />
             </div>
             <div className="card kpi kpi-valve">
               <Gauge size={18} className="kpi-icon" />
               <span>Ângulo da válvula</span>
               <strong>{telemetria ? `${telemetria.servo_angulo}°` : "--°"}</strong>
+              <KpiWaveDecoration id="valvula" tone="cobalt" />
             </div>
           </section>
 
