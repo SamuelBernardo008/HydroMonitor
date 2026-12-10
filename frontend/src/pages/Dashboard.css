@@ -2647,3 +2647,223 @@ tbody tr:hover {
   outline: 2px solid #2a6f63;
   outline-offset: 2px;
 }
+
+
+/* =========================================================
+   AJUSTE V7 — reservatório em liquid glass premium
+   Inspirado nas refs: mais profundidade, refração e elegância
+   ========================================================= */
+
+.tank-wrapper.tank-3d {
+  --tank-glass-stroke: rgba(214, 244, 255, 0.52);
+  --tank-glass-fill: rgba(170, 220, 255, 0.08);
+  --tank-glass-fill-2: rgba(56, 120, 255, 0.06);
+  --tank-glow: rgba(92, 190, 255, 0.18);
+}
+
+.tank-wrapper.tank-3d .tank-lid {
+  width: 176px;
+  height: 17px;
+  border-radius: 999px;
+  background:
+    linear-gradient(180deg, rgba(255,255,255,0.52), rgba(255,255,255,0.16) 42%, rgba(137,212,255,0.14) 100%),
+    linear-gradient(90deg, rgba(146, 216, 255, 0.18), rgba(255,255,255,0.38) 50%, rgba(146,216,255,0.18));
+  border: 1px solid rgba(225, 247, 255, 0.62);
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,0.62),
+    inset 0 -1px 0 rgba(115, 197, 255, 0.16),
+    0 10px 24px -14px rgba(110, 205, 255, 0.42),
+    0 3px 8px rgba(0, 14, 40, 0.12);
+  backdrop-filter: blur(8px) saturate(150%);
+  -webkit-backdrop-filter: blur(8px) saturate(150%);
+}
+
+.tank-wrapper.tank-3d .tank-lid::before {
+  width: 44px;
+  height: 8px;
+  margin: -6px auto 0;
+  border-radius: 999px;
+  background: linear-gradient(180deg, rgba(255,255,255,0.78), rgba(202,239,255,0.42));
+  border: 1px solid rgba(255,255,255,0.36);
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,0.48),
+    0 2px 8px rgba(0, 17, 48, 0.10);
+}
+
+.tank-wrapper.tank-3d .tank-container {
+  width: 176px;
+  border-radius: 24px 24px 22px 22px / 18px 18px 20px 20px;
+  border: 1px solid var(--tank-glass-stroke);
+  background:
+    radial-gradient(130% 85% at 50% -18%, rgba(255,255,255,0.34), rgba(255,255,255,0.10) 22%, transparent 46%),
+    radial-gradient(70% 110% at 14% 50%, rgba(255,255,255,0.16), transparent 52%),
+    radial-gradient(70% 120% at 88% 28%, rgba(175,225,255,0.11), transparent 58%),
+    linear-gradient(180deg, rgba(255,255,255,0.10), rgba(255,255,255,0.03) 18%, rgba(84,157,255,0.035) 62%, rgba(84,157,255,0.065) 100%),
+    linear-gradient(135deg, var(--tank-glass-fill), var(--tank-glass-fill-2));
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,0.32),
+    inset 1px 0 0 rgba(255,255,255,0.16),
+    inset -1px 0 0 rgba(255,255,255,0.12),
+    inset 0 -10px 18px rgba(70, 150, 255, 0.05),
+    0 18px 38px -24px rgba(0, 8, 30, 0.52),
+    0 8px 28px -18px var(--tank-glow);
+  backdrop-filter: blur(14px) saturate(155%);
+  -webkit-backdrop-filter: blur(14px) saturate(155%);
+}
+
+.tank-wrapper.tank-3d .tank-container::before,
+.tank-wrapper.tank-3d .tank-container::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.tank-wrapper.tank-3d .tank-container::before {
+  inset: 5px;
+  border-radius: 20px 20px 18px 18px / 16px 16px 18px 18px;
+  border: 1px solid rgba(255,255,255,0.08);
+  background:
+    linear-gradient(90deg, rgba(255,255,255,0.18) 0%, rgba(255,255,255,0.04) 10%, transparent 24%, transparent 76%, rgba(255,255,255,0.05) 92%, rgba(255,255,255,0.12) 100%),
+    radial-gradient(80% 28% at 50% 0%, rgba(255,255,255,0.10), transparent 80%);
+  mix-blend-mode: screen;
+  opacity: 0.95;
+}
+
+.tank-wrapper.tank-3d .tank-container::after {
+  left: 12px;
+  top: 18px;
+  bottom: 18px;
+  width: 18px;
+  right: auto;
+  border-radius: 999px;
+  background: linear-gradient(180deg, rgba(255,255,255,0.34), rgba(255,255,255,0.10) 35%, rgba(255,255,255,0.03) 70%, transparent);
+  filter: blur(1px);
+  opacity: 0.9;
+}
+
+.tank-glass-rim {
+  top: 2px;
+  left: 8px;
+  right: 8px;
+  height: 18px;
+  border-radius: 999px;
+  border-top: 1px solid rgba(255,255,255,0.22);
+  border-bottom: 1px solid rgba(255,255,255,0.16);
+  background: radial-gradient(100% 80% at 50% 20%, rgba(255,255,255,0.22), transparent 70%);
+  opacity: 0.95;
+}
+
+.tank-glass-specular {
+  top: 14px;
+  bottom: 20px;
+  left: 11px;
+  width: 12px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, rgba(255,255,255,0.28), rgba(255,255,255,0.10) 45%, rgba(255,255,255,0.03) 78%, transparent);
+  filter: blur(2px);
+  opacity: 0.75;
+}
+
+.tank-wrapper.tank-3d .tank-percent {
+  border-radius: 18px;
+  background: linear-gradient(180deg, rgba(5, 27, 73, 0.72), rgba(5, 23, 61, 0.58));
+  border: 1px solid rgba(255,255,255,0.18);
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,0.20),
+    0 10px 24px rgba(0, 9, 28, 0.18);
+  backdrop-filter: blur(10px) saturate(125%);
+  -webkit-backdrop-filter: blur(10px) saturate(125%);
+  text-shadow: 0 2px 10px rgba(0,0,0,0.28);
+}
+
+[data-theme="dark"] .tank-wrapper.tank-3d {
+  --tank-glass-stroke: rgba(214, 244, 255, 0.50);
+  --tank-glass-fill: rgba(170, 220, 255, 0.08);
+  --tank-glass-fill-2: rgba(56, 120, 255, 0.06);
+  --tank-glow: rgba(92, 190, 255, 0.16);
+}
+
+[data-theme="light"] .tank-wrapper.tank-3d {
+  --tank-glass-stroke: rgba(2, 132, 199, 0.30);
+  --tank-glass-fill: rgba(255,255,255,0.42);
+  --tank-glass-fill-2: rgba(56, 189, 248, 0.10);
+  --tank-glow: rgba(56, 189, 248, 0.10);
+}
+
+[data-theme="comfort"] .tank-wrapper.tank-3d {
+  --tank-glass-stroke: rgba(76, 126, 112, 0.34);
+  --tank-glass-fill: rgba(255,255,255,0.34);
+  --tank-glass-fill-2: rgba(94, 163, 150, 0.08);
+  --tank-glow: rgba(94, 163, 150, 0.10);
+}
+
+[data-theme="light"] .tank-wrapper.tank-3d .tank-container {
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,0.74),
+    inset 1px 0 0 rgba(255,255,255,0.40),
+    inset -1px 0 0 rgba(255,255,255,0.22),
+    inset 0 -10px 18px rgba(56, 189, 248, 0.06),
+    0 16px 34px -24px rgba(15, 45, 75, 0.24),
+    0 8px 24px -18px rgba(56, 189, 248, 0.14);
+}
+
+[data-theme="comfort"] .tank-wrapper.tank-3d .tank-container {
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,0.62),
+    inset 1px 0 0 rgba(255,255,255,0.28),
+    inset -1px 0 0 rgba(255,255,255,0.16),
+    inset 0 -10px 18px rgba(94, 163, 150, 0.05),
+    0 16px 34px -24px rgba(45, 65, 55, 0.20),
+    0 8px 22px -18px rgba(94, 163, 150, 0.14);
+}
+
+[data-theme="contrast"] .tank-wrapper.tank-3d .tank-lid,
+[data-theme="contrast"] .tank-wrapper.tank-3d .tank-container,
+[data-theme="contrast"] .tank-wrapper.tank-3d .tank-percent {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+
+/* V8 — controle discreto de notificações no header */
+.main-header .btn-notificacoes {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  flex: 0 0 44px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 13px;
+  background: transparent;
+  color: #cbe6ff;
+  cursor: pointer;
+  transition: color 0.18s ease, background-color 0.18s ease;
+}
+.main-header .btn-notificacoes.notificacoes-ativas { color: #00f5d4; }
+.main-header .btn-notificacoes:hover { background: rgba(255,255,255,0.09); }
+.main-header .btn-notificacoes:focus-visible {
+  outline: 2px solid var(--accent-primary, #00f5d4);
+  outline-offset: 2px;
+}
+.main-header .btn-notificacoes:disabled { opacity: 0.6; cursor: wait; }
+[data-theme="dark"] .main-header .btn-notificacoes,
+[data-theme="light"] .main-header .btn-notificacoes,
+[data-theme="contrast"] .main-header .btn-notificacoes,
+[data-theme="comfort"] .main-header .btn-notificacoes { color: var(--text-secondary); }
+[data-theme="dark"] .main-header .btn-notificacoes.notificacoes-ativas,
+[data-theme="light"] .main-header .btn-notificacoes.notificacoes-ativas,
+[data-theme="contrast"] .main-header .btn-notificacoes.notificacoes-ativas,
+[data-theme="comfort"] .main-header .btn-notificacoes.notificacoes-ativas { color: var(--accent-primary); }
+@media (max-width: 540px) {
+  .main-header .brand .brand-title { font-size: clamp(0.65rem, 2.8vw, 1rem); }
+}
+@media (max-width: 370px) {
+  /* Mantém os alvos de toque sem sobrepor o logotipo. */
+  .main-header .brand .brand-title { font-size: 0.76rem; }
+  .main-header .brand-copy { min-width: 0; }
+  .main-header .brand .brand-title { white-space: normal; overflow-wrap: anywhere; }
+}

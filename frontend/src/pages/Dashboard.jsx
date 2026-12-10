@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Chart from "chart.js/auto";
 import mqtt from "mqtt";
+import { useNotificacaoNivel } from "../hooks/useNotificacaoNivel";
 import {
   Droplets,
   Unplug,
@@ -213,9 +214,6 @@ function getTopicoDados(deviceId) {
 }
 
 export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
-  const notificacaoSuportada =
-    typeof window !== "undefined" && "Notification" in window;
-
   const [perfilUsuario, setPerfilUsuario] = useState(() => ({
     id: usuario?.id ?? null,
     nome: usuario?.nome || "Usuário",
@@ -251,10 +249,34 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
   const mqttClientRef = useRef(null);
   const topicoInscritoRef = useRef(null);
   const dispositivoAtivoRef = useRef(null);
-  const estavaCriticoRef = useRef(false);
   const userMenuRef = useRef(null);
   const userHoverTimeoutRef = useRef(null);
   const fotoInputRef = useRef(null);
+
+  const leituraValida = Boolean(
+    telemetria && dispositivoAtivo?.id && telemetria.device_id === dispositivoAtivo.id
+  );
+  const {
+    notificacoesAtivas,
+    solicitandoNotificacao,
+    tituloNotificacao,
+    alternarNotificacoes,
+  } = useNotificacaoNivel({
+    usuarioId: usuario?.id,
+    deviceId: dispositivoAtivo?.id,
+    nomeEstacao: dispositivoAtivo?.nome,
+    leituraValida,
+    emNivelCritico: leituraValida && Number(telemetria.nivel) === 3,
+    tampaAberta: leituraValida && Number(telemetria.luz) > 200,
+    porcentagem: leituraValida ? calcularPercentual(
+      telemetria.distancia_cm,
+      Number(telemetria.nivel),
+      dispositivoAtivo.profundidade ?? PROFUNDIDADE_PADRAO_CM
+    ) : null,
+    distanciaCm: leituraValida ? telemetria.distancia_cm : null,
+    luz: leituraValida ? telemetria.luz : null,
+    leitura: telemetria,
+  });
 
   useEffect(() => {
     dispositivoAtivoRef.current = dispositivoAtivo;
@@ -487,75 +509,10 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
     carregarDispositivosUsuario();
   }, [carregarDispositivosUsuario]);
 
-  // --- REGISTRA SERVICE WORKER E ABRE O POP-UP NATIVO DO NAVEGADOR ---
-  useEffect(() => {
-    if ("serviceWorker" in navigator) {
-      navigator.serviceWorker.register("/sw.js").catch(() => {});
-    }
-
-    if (notificacaoSuportada && Notification.permission === "default") {
-      Notification.requestPermission().catch(() => {});
-    }
-  }, [notificacaoSuportada]);
-
-  const dispararNotificacao = useCallback(
-    async (titulo, corpo) => {
-      if (!notificacaoSuportada || Notification.permission !== "granted") return;
-
-      const opcoes = {
-        body: corpo,
-        icon: `${window.location.origin}/logo-hydromonitor.png?v=2`,
-        badge: `${window.location.origin}/logo-hydromonitor.png?v=2`,
-        tag: "hydromonitor-nivel-critico",
-        renotify: true,
-        requireInteraction: true,
-        vibrate: [250, 100, 250, 100, 400],
-      };
-
-      try {
-        if ("serviceWorker" in navigator) {
-          const reg = await navigator.serviceWorker.ready;
-          await reg.showNotification(titulo, opcoes);
-          return;
-        }
-      } catch {
-        // Fallback para Notification direta no desktop se o SW não estiver ativo
-      }
-
-      new Notification(titulo, opcoes);
-    },
-    [notificacaoSuportada]
-  );
-
-  // --- DISPARA NOTIFICAÇÃO QUANDO O NÍVEL ENTRA EM CRÍTICO (nivel === 3) ---
-  useEffect(() => {
-    const emNivelCritico = telemetria?.nivel === 3;
-
-    if (emNivelCritico && !estavaCriticoRef.current) {
-      const nomeEstacao = dispositivoAtivo?.nome || "Reservatório";
-      const distancia =
-        telemetria?.distancia_cm != null
-          ? ` • Distância: ${telemetria.distancia_cm} cm`
-          : "";
-
-      const percentCritico = calcularPercentual(
-        telemetria?.distancia_cm,
-        telemetria?.nivel,
-        dispositivoAtivo?.profundidade ?? PROFUNDIDADE_PADRAO_CM
-      );
-
-      dispararNotificacao(
-        "Nível de água CRÍTICO",
-        `${nomeEstacao} atingiu nível crítico (${percentCritico}%)${distancia}. Verifique o reservatório.`
-      );
-    }
-
-    estavaCriticoRef.current = emNivelCritico;
-  }, [telemetria, dispositivoAtivo, dispararNotificacao]);
-
-  const aplicarLeitura = useCallback((data) => {
+  const aplicarLeitura = useCallback((data, deviceId) => {
     if (!data) return;
     setTelemetria({
+      device_id: deviceId,
       distancia_cm: data.distancia_cm ?? data.distancia ?? 0,
       luz: data.luz ?? 0,
       nivel: data.nivel ?? 0,
@@ -682,7 +639,7 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
       const dev = dispositivoAtivoRef.current;
       if (!dev || topic !== getTopicoDados(dev.id)) return;
       try {
-        aplicarLeitura(JSON.parse(payload.toString()));
+        aplicarLeitura(JSON.parse(payload.toString()), dev.id);
       } catch (err) {
         console.error("Erro ao ler mensagem MQTT:", err);
       }
@@ -799,7 +756,7 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
   // --- AÇÕES DA GAVETA DE DISPOSITIVOS (PERSISTIDAS NO SQLITE) ---
   async function handleConectarDispositivo(dev) {
     const devNorm = normalizarDispositivo(dev);
-    estavaCriticoRef.current = false;
+
     setTelemetria(null);
     setHistorico([]);
     setDispositivoAtivo(devNorm);
@@ -830,7 +787,7 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
 
   async function handleDesconectarDispositivo() {
     const idAtual = dispositivoAtivo?.id;
-    estavaCriticoRef.current = false;
+
     setDispositivoAtivo(null);
     setTelemetria(null);
     setHistorico([]);
@@ -885,7 +842,7 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
           .map((d) => ({ ...d, conectado: false }));
         return [...semAtual, salvo];
       });
-      estavaCriticoRef.current = false;
+
       setTelemetria(null);
       setHistorico([]);
       setDispositivoAtivo(salvo);
@@ -943,7 +900,7 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
   async function handleRemoverDispositivo(id) {
     setDispositivos((prev) => prev.filter((d) => d.id !== id));
     if (dispositivoAtivo?.id === id) {
-      estavaCriticoRef.current = false;
+
       setDispositivoAtivo(null);
       setTelemetria(null);
       setHistorico([]);
@@ -1101,6 +1058,19 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
               <span>Painel Principal</span>
             </button>
           )}
+
+          {/* Controle discreto das notificações do navegador */}
+          <button
+            type="button"
+            className={`btn-notificacoes ${notificacoesAtivas ? "notificacoes-ativas" : ""}`}
+            onClick={alternarNotificacoes}
+            title={tituloNotificacao}
+            aria-label={tituloNotificacao}
+            aria-pressed={notificacoesAtivas}
+            disabled={solicitandoNotificacao}
+          >
+            {notificacoesAtivas ? <Bell size={19} /> : <BellOff size={19} />}
+          </button>
 
           {/* Saudação estilo Shopee com menu suspenso ao passar o mouse ou clicar */}
           <div
