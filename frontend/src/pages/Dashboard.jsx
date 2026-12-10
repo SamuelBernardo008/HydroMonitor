@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Chart from "chart.js/auto";
+import mqtt from "mqtt";
 import {
   Droplets,
   Unplug,
@@ -40,10 +41,21 @@ import MapaSaoPaulo3D from "../components/MapaSaoPaulo3D";
 import { DeviceDrawer } from "../components/DeviceDrawer";
 
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5000";
-const WS_URL = import.meta.env.VITE_WS_URL || "ws://localhost:8085";
+const MQTT_HOST = import.meta.env.VITE_MQTT_HOST || "broker.emqx.io";
+const MQTT_PORT = Number(import.meta.env.VITE_MQTT_PORT) || 8084;
+const MQTT_URL = import.meta.env.VITE_MQTT_URL ||
+  `${MQTT_PORT === 8083 ? "ws" : "wss"}://${MQTT_HOST}:${MQTT_PORT}/mqtt`;
 
 const DISTANCIA_CHEIO_CM = 4; // Fixo: distância mínima estável do sensor (100%)
 const PROFUNDIDADE_PADRAO_CM = 28;
+const PERIODOS_GRAFICO = [
+  { id: "todos", label: "Todos", ms: Infinity },
+  { id: "1h", label: "1h", ms: 3600000 },
+  { id: "6h", label: "6h", ms: 21600000 },
+  { id: "1d", label: "1d", ms: 86400000 },
+  { id: "1sem", label: "1sem", ms: 604800000 },
+  { id: "1m", label: "1m", ms: 2592000000 },
+];
 
 function normalizarDispositivo(dev) {
   if (!dev) return null;
@@ -157,8 +169,8 @@ const CHART_PALETTES = {
   },
 };
 
-function getTopicoComandos(deviceId) {
-  return `hydrosaver/${String(deviceId).trim().toUpperCase()}/comandos`;
+function getTopicoDados(deviceId) {
+  return `hydromonitor/${String(deviceId).trim().toUpperCase()}/dados`;
 }
 
 export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
@@ -186,6 +198,7 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
 
   const [telemetria, setTelemetria] = useState(null);
   const [historico, setHistorico] = useState([]);
+  const [periodoGrafico, setPeriodoGrafico] = useState("todos");
   const [mqttConectado, setMqttConectado] = useState(false);
   const [servidorAtivo, setServidorAtivo] = useState(false);
   const [ultimaHora, setUltimaHora] = useState("--:--:--");
@@ -196,7 +209,8 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
 
   const canvasRef = useRef(null);
   const chartRef = useRef(null);
-  const wsRef = useRef(null);
+  const mqttClientRef = useRef(null);
+  const topicoInscritoRef = useRef(null);
   const dispositivoAtivoRef = useRef(null);
   const estavaCriticoRef = useRef(false);
   const userMenuRef = useRef(null);
@@ -594,152 +608,87 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
     }
   }, [theme]);
 
-  // --- CONEXÃO WEBSOCKET LOCAL (PONTE COM O BACKEND FLASK/MQTT) ---
+  // --- MQTT DIRETO NO BROKER (SEM WEBSOCKET LOCAL) ---
   useEffect(() => {
     let ativo = true;
-    let reconnectTimer = null;
+    const client = mqtt.connect(MQTT_URL, {
+      clientId: `hydromonitor_web_${Date.now()}_${Math.random().toString(36).slice(2)}`,
+      clean: true,
+      keepalive: 15,
+      connectTimeout: 10000,
+      reconnectPeriod: 2000,
+      resubscribe: false,
+    });
+    mqttClientRef.current = client;
 
-    const agendarReconexao = () => {
-      if (!ativo || reconnectTimer) return;
-      reconnectTimer = setTimeout(() => {
-        reconnectTimer = null;
-        if (ativo) {
-          conectar();
-        }
-      }, 2000);
+    const marcarOffline = () => {
+      if (!ativo) return;
+      topicoInscritoRef.current = null;
+      setMqttConectado(false);
+      setTelemetria(null);
     };
 
-    const handleOffline = () => {
-      if (ativo) {
-        setMqttConectado(false);
-        setTelemetria(null);
+    client.on("connect", () => {
+      if (!ativo) return;
+      setMqttConectado(true);
+      const dev = dispositivoAtivoRef.current;
+      if (dev) {
+        const topico = getTopicoDados(dev.id);
+        client.subscribe(topico, { qos: 0 });
+        topicoInscritoRef.current = topico;
       }
-      if (wsRef.current) {
-        try {
-          wsRef.current.close();
-        } catch {
-          // Ignora erro ao encerrar socket offline
-        }
-      }
-    };
-
-    const handleOnline = () => {
-      if (
-        ativo &&
-        (!wsRef.current || wsRef.current.readyState === WebSocket.CLOSED)
-      ) {
-        conectar();
-      }
-    };
-
-    window.addEventListener("offline", handleOffline);
-    window.addEventListener("online", handleOnline);
-
-    function conectar() {
-      if (!ativo || !navigator.onLine) return;
-
-      if (
-        wsRef.current &&
-        (wsRef.current.readyState === WebSocket.OPEN ||
-          wsRef.current.readyState === WebSocket.CONNECTING)
-      ) {
-        return;
-      }
-
+    });
+    client.on("message", (topic, payload) => {
+      if (!ativo) return;
+      const dev = dispositivoAtivoRef.current;
+      if (!dev || topic !== getTopicoDados(dev.id)) return;
       try {
-        const ws = new WebSocket(WS_URL);
-        wsRef.current = ws;
-
-        ws.onopen = () => {
-          if (!ativo) {
-            ws.close();
-          }
-          // Aguarda o pacote "mqtt_status" do Python para confirmar se o broker MQTT está online
-        };
-
-        ws.onmessage = (event) => {
-          if (!ativo) return;
-          try {
-            const pacote = JSON.parse(event.data);
-
-            if (pacote.type === "mqtt_status") {
-              const conectadoBroker = Boolean(pacote.conectado);
-              setMqttConectado(conectadoBroker);
-              if (!conectadoBroker) {
-                setTelemetria(null);
-              }
-              return;
-            }
-
-            if (pacote.type && pacote.type !== "telemetria") return;
-
-            setMqttConectado(true);
-
-            const devAtual = dispositivoAtivoRef.current;
-            if (!devAtual) return;
-
-            const deviceRecebido = String(pacote.device_id || "")
-              .trim()
-              .toUpperCase();
-            if (deviceRecebido && deviceRecebido !== devAtual.id) return;
-
-            const dadosLeitura = pacote.dados ?? pacote;
-            aplicarLeitura(dadosLeitura);
-          } catch (e) {
-            console.error("Erro ao ler mensagem WebSocket:", e);
-          }
-        };
-
-        ws.onerror = (err) => {
-          console.warn("Erro na conexão WebSocket:", err);
-        };
-
-        ws.onclose = () => {
-          if (wsRef.current === ws) {
-            wsRef.current = null;
-          }
-          if (ativo) {
-            setMqttConectado(false);
-            setTelemetria(null);
-            agendarReconexao();
-          }
-        };
-      } catch {
-        if (ativo) {
-          setMqttConectado(false);
-          setTelemetria(null);
-          agendarReconexao();
-        }
+        aplicarLeitura(JSON.parse(payload.toString()));
+      } catch (err) {
+        console.error("Erro ao ler mensagem MQTT:", err);
       }
-    }
-
-    conectar();
+    });
+    client.on("close", marcarOffline);
+    client.on("offline", marcarOffline);
+    client.on("error", (err) => console.warn("Erro na conexão MQTT:", err));
+    const marcarOnline = () => {
+      if (!ativo || !client.connected) return;
+      setMqttConectado(true);
+      const dev = dispositivoAtivoRef.current;
+      if (dev) {
+        const topico = getTopicoDados(dev.id);
+        client.subscribe(topico, { qos: 0 });
+        topicoInscritoRef.current = topico;
+      }
+    };
+    window.addEventListener("offline", marcarOffline);
+    window.addEventListener("online", marcarOnline);
 
     return () => {
       ativo = false;
-      if (reconnectTimer) clearTimeout(reconnectTimer);
-      window.removeEventListener("offline", handleOffline);
-      window.removeEventListener("online", handleOnline);
-      if (wsRef.current) {
-        try {
-          wsRef.current.close();
-        } catch {
-          // Ignora erro ao encerrar socket
-        }
-        wsRef.current = null;
-      }
+      window.removeEventListener("offline", marcarOffline);
+      window.removeEventListener("online", marcarOnline);
+      mqttClientRef.current = null;
+      topicoInscritoRef.current = null;
+      client.end(true);
     };
   }, [aplicarLeitura]);
+
+  // Inscreve apenas no aparelho ativo e ignora mensagens de inscrições antigas.
+  useEffect(() => {
+    const client = mqttClientRef.current;
+    if (!client?.connected || !mqttConectado) return;
+    const novoTopico = dispositivoAtivo ? getTopicoDados(dispositivoAtivo.id) : null;
+    if (topicoInscritoRef.current === novoTopico) return;
+    if (topicoInscritoRef.current) client.unsubscribe(topicoInscritoRef.current);
+    topicoInscritoRef.current = novoTopico;
+    if (novoTopico) client.subscribe(novoTopico, { qos: 0 });
+  }, [mqttConectado, dispositivoAtivo]);
 
   // --- BUSCA HISTÓRICO DO BANCO DE DADOS (API FLASK) ---
   const carregarHistorico = useCallback(async () => {
     if (!dispositivoAtivo) {
       setHistorico([]);
-      if (chartRef.current && chartRef.current.canvas) {
-        chartRef.current.data.labels = [];
-        chartRef.current.data.datasets[0].data = [];
-        chartRef.current.update();
-      }
       return;
     }
 
@@ -754,18 +703,6 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
       const lista = Array.isArray(resposta) ? resposta : resposta.historico || [];
       setHistorico(lista);
 
-      if (chartRef.current && chartRef.current.canvas) {
-        const labels = lista.map((row) =>
-          row.timestamp ? row.timestamp.split(" ")[1] || row.timestamp : ""
-        );
-        const valoresDistancia = lista.map(
-          (row) => row.distancia_cm ?? row.distancia ?? 0
-        );
-
-        chartRef.current.data.labels = labels;
-        chartRef.current.data.datasets[0].data = valoresDistancia;
-        chartRef.current.update();
-      }
     } catch (err) {
       console.error("Erro ao carregar histórico:", err);
       setServidorAtivo(false);
@@ -780,29 +717,37 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
     return () => clearInterval(timer);
   }, [carregarHistorico, dispositivoAtivo]);
 
-  // --- ENVIO DE COMANDOS ("MUTE", "SERVO" ou "PROFUNDIDADE:<cm>" VIA WEBSOCKET -> MQTT) ---
-  function enviarComandoParaDispositivo(deviceId, cmd) {
+  // O filtro atua somente no gráfico; tabela e limite original de 100 leituras permanecem.
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart?.canvas || paginaAtual !== "dashboard") return;
+    const periodo = PERIODOS_GRAFICO.find((p) => p.id === periodoGrafico);
+    const agora = Date.now();
+    const lista = periodoGrafico === "todos" ? historico : historico.filter((row) => {
+      const ts = Date.parse(String(row.timestamp || "").replace(" ", "T"));
+      return Number.isFinite(ts) && ts <= agora && agora - ts <= periodo.ms;
+    });
+    chart.data.labels = lista.map((row) => row.timestamp ? row.timestamp.split(" ")[1] || row.timestamp : "");
+    chart.data.datasets[0].data = lista.map((row) => row.distancia_cm ?? row.distancia ?? 0);
+    chart.update("none");
+  }, [historico, periodoGrafico, paginaAtual]);
+
+  // --- COMANDOS VIA API REST -> MQTT (PRESERVA O LOG NO SQLITE) ---
+  async function enviarComandoParaDispositivo(deviceId, cmd) {
     if (!deviceId || !mqttConectado) return false;
-
-    const ws = wsRef.current;
-    if (!ws || ws.readyState !== WebSocket.OPEN) {
-      return false;
-    }
-
-    const idNormalizado = String(deviceId).trim().toUpperCase();
-
     try {
-      ws.send(
-        JSON.stringify({
-          device_id: idNormalizado,
-          topic: getTopicoComandos(idNormalizado),
+      const res = await fetch(`${API_URL}/api/comandos`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          device_id: String(deviceId).trim().toUpperCase(),
           comando: cmd,
-          payload: cmd,
-        })
-      );
+        }),
+      });
+      if (!res.ok) throw new Error(`Falha ao publicar comando (${res.status})`);
       return true;
     } catch (err) {
-      console.error("Erro ao enviar comando via WebSocket:", err);
+      console.error("Erro ao enviar comando via MQTT:", err);
       return false;
     }
   }
@@ -948,7 +893,7 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
       }
     }
 
-    const enviadoMqtt = enviarComandoParaDispositivo(
+    const enviadoMqtt = await enviarComandoParaDispositivo(
       deviceId,
       `PROFUNDIDADE:${profundidade}`
     );
@@ -1385,6 +1330,15 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
           <section className="card chart-card">
             <div className="chart-header">
               <h2>Histórico da distância</h2>
+              <div className="chart-controls">
+                <div className="chart-period-group" role="group" aria-label="Filtrar até 100 leituras por período">
+                  {PERIODOS_GRAFICO.map((p) => (
+                    <button key={p.id} type="button"
+                      className={`chart-period-btn ${periodoGrafico === p.id ? "active" : ""}`}
+                      aria-pressed={periodoGrafico === p.id}
+                      onClick={() => setPeriodoGrafico(p.id)}>{p.label}</button>
+                  ))}
+                </div>
               <button
                 type="button"
                 className={`active-device-pill ${dispositivoAtivo ? "" : "offline"}`}
@@ -1397,6 +1351,7 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
                     : "Nenhum dispositivo conectado"}
                 </span>
               </button>
+              </div>
             </div>
             <div className="chart-container">
               <canvas ref={canvasRef} />

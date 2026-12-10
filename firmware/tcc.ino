@@ -9,7 +9,7 @@
 const char* ssid = "S1261091 6259";
 const char* password = "0+34Uo64";
 
-const char* mqtt_server = "test.mosquitto.org";
+const char* mqtt_server = "broker.emqx.io";
 const int mqtt_port = 1883;
 
 // ID único gravado de fábrica no dispositivo HydroMonitor
