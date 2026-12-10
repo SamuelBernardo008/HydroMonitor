@@ -57,6 +57,6 @@ export default function App() {
     return <Auth onLoginSuccess={(userData) => setUsuario(userData)} />;
   }
 
-  // Libera o painel principal passando os dados do usuário e a função de sair
-  return <Dashboard usuario={usuario} onLogout={handleLogout} />;
+  // key={usuario.id} garante que o Dashboard reinicie o estado ao trocar de conta
+  return <Dashboard key={usuario.id} usuario={usuario} onLogout={handleLogout} />;
 }

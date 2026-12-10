@@ -42,6 +42,11 @@ SMTP_PASSWORD = os.environ.get("SMTP_PASSWORD", "")
 MQTT_BROKER = "test.mosquitto.org"
 MQTT_PORT = 1883
 TOPICO_TELEMETRIA_WILDCARD = "hydrosaver/+/dados"
+MQTT_TELEMETRIA_TIMEOUT_S = 20.0
+
+# Parâmetros físicos do reservatório HydroSaver
+DISTANCIA_CHEIO_CM = 4.0
+PROFUNDIDADE_PADRAO_CM = 28.0
 
 # Limiares para registrar apenas mudanças relevantes/bruscas no banco
 LIMIAR_MUDANCA_DISTANCIA_CM = 1.5
@@ -60,9 +65,6 @@ SABESP_RESUMO_DIARIO_URL = os.environ.get(
     "https://mananciais.sabesp.com.br/api/v4/sistemas/dados/resumo-diario/{data}",
 ).strip()
 
-# Apenas os 7 sistemas produtores principais da RMSP:
-# 64: Cantareira, 65: Alto Tietê, 66: Guarapiranga, 67: Cotia,
-# 68: Rio Grande, 69: Rio Claro, 72: São Lourenço
 ORDEM_SISTEMAS_PRINCIPAIS = [64, 65, 66, 67, 68, 69, 72]
 IDS_SISTEMAS_PRINCIPAIS = set(ORDEM_SISTEMAS_PRINCIPAIS)
 
@@ -99,7 +101,6 @@ def init_db():
         )
     """)
 
-    # Migração segura caso o banco antigo não tenha a coluna device_id
     colunas_leituras = [
         row[1] for row in cursor.execute("PRAGMA table_info(leituras)").fetchall()
     ]
@@ -115,21 +116,20 @@ def init_db():
         )
     """)
 
-    total_fabrica = cursor.execute("SELECT COUNT(*) FROM dispositivos_fabrica").fetchone()[0]
-    if total_fabrica == 0:
-        agora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        lote_inicial = [
-            ("HS-001", "HydroSaver v1 (Estação Principal)", "LOTE-2026-01", agora),
-            ("HS-002", "HydroSaver v1", "LOTE-2026-01", agora),
-            ("HS-003", "HydroSaver v1", "LOTE-2026-01", agora),
-        ]
-        cursor.executemany(
-            """
-            INSERT INTO dispositivos_fabrica (device_id, modelo, lote, fabricado_em)
-            VALUES (?, ?, ?, ?)
-            """,
-            lote_inicial,
-        )
+    agora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    lote_fabrica = [
+        ("HS-001", "HydroSaver v1 (Protótipo Físico)", "LOTE-2026-01", agora),
+    ] + [
+        (f"HS-{i:03d}", "HydroSaver v1 (Simulação Wokwi)", "LOTE-2026-02", agora)
+        for i in range(2, 11)
+    ]
+    cursor.executemany(
+        """
+        INSERT OR IGNORE INTO dispositivos_fabrica (device_id, modelo, lote, fabricado_em)
+        VALUES (?, ?, ?, ?)
+        """,
+        lote_fabrica,
+    )
 
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS dispositivos (
@@ -162,7 +162,6 @@ def init_db():
         )
     """)
 
-    # Migração segura caso o banco antigo não tenha a coluna foto_url
     colunas_usuarios = [
         row[1] for row in cursor.execute("PRAGMA table_info(usuarios)").fetchall()
     ]
@@ -182,15 +181,91 @@ def init_db():
         CREATE TABLE IF NOT EXISTS unidades_sp (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             usuario_id INTEGER,
+            device_id TEXT,
+            tipo_imovel TEXT DEFAULT 'Residencial',
             cep TEXT NOT NULL,
             logradouro TEXT,
             bairro TEXT NOT NULL,
             zona TEXT NOT NULL,
-            nivel_percentual INTEGER DEFAULT 100,
-            status TEXT DEFAULT 'NORMAL',
+            nivel_percentual INTEGER,
+            status TEXT DEFAULT 'AGUARDANDO_DADOS',
             atualizado_em TEXT
         )
     """)
+
+    colunas_unidades = [
+        row[1] for row in cursor.execute("PRAGMA table_info(unidades_sp)").fetchall()
+    ]
+    if "device_id" not in colunas_unidades:
+        cursor.execute("ALTER TABLE unidades_sp ADD COLUMN device_id TEXT")
+    if "tipo_imovel" not in colunas_unidades:
+        cursor.execute("ALTER TABLE unidades_sp ADD COLUMN tipo_imovel TEXT DEFAULT 'Residencial'")
+
+    # Remove o índice único 1:1 da tabela dispositivos para restaurar o modelo 1:N entre contas
+    cursor.execute("DROP INDEX IF EXISTS idx_dispositivos_device_unico")
+
+    # Normaliza device_id em caixa alta e sem espaços nas duas tabelas
+    cursor.execute("UPDATE dispositivos SET device_id = UPPER(TRIM(device_id))")
+    cursor.execute(
+        "UPDATE unidades_sp SET device_id = UPPER(TRIM(device_id)) WHERE device_id IS NOT NULL"
+    )
+
+    # Remove vínculos órfãos de usuários inexistentes
+    cursor.execute(
+        "DELETE FROM dispositivos WHERE usuario_id NOT IN (SELECT id FROM usuarios)"
+    )
+
+    # Garante apenas 1 vínculo por (usuario_id, device_id) em dispositivos (1:N)
+    cursor.execute("""
+        DELETE FROM dispositivos
+        WHERE id NOT IN (
+            SELECT MIN(id)
+            FROM dispositivos
+            GROUP BY usuario_id, UPPER(device_id)
+        )
+    """)
+
+    cursor.execute("""
+        DELETE FROM unidades_sp
+        WHERE usuario_id IS NULL
+           OR device_id IS NULL
+           OR TRIM(device_id) = ''
+           OR cep IS NULL
+           OR TRIM(cep) = ''
+           OR NOT EXISTS (
+               SELECT 1 FROM dispositivos d
+               WHERE d.usuario_id = unidades_sp.usuario_id
+                 AND UPPER(d.device_id) = UPPER(unidades_sp.device_id)
+                 AND d.conectado = 1
+           )
+    """)
+
+    cursor.execute("""
+        DELETE FROM unidades_sp
+        WHERE id NOT IN (
+            SELECT MIN(id)
+            FROM unidades_sp
+            GROUP BY UPPER(device_id)
+        )
+    """)
+
+    # No mapa (unidades_sp), cada dispositivo físico ocupa apenas 1 endereço/CEP por vez
+    cursor.execute("""
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_unidades_sp_device_unico
+        ON unidades_sp (UPPER(device_id))
+    """)
+
+    cursor.execute("""
+        UPDATE unidades_sp
+        SET nivel_percentual = NULL,
+            status = 'AGUARDANDO_DADOS'
+        WHERE nivel_percentual = 100
+          AND NOT EXISTS (
+              SELECT 1 FROM leituras l
+              WHERE UPPER(l.device_id) = UPPER(unidades_sp.device_id)
+          )
+    """)
+
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS cache_mananciais (
             id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -200,27 +275,6 @@ def init_db():
         )
     """)
 
-    # Popula unidades iniciais nas 6 zonas caso a tabela esteja vazia
-    total_unidades = cursor.execute("SELECT COUNT(*) FROM unidades_sp").fetchone()[0]
-    if total_unidades == 0:
-        agora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        unidades_iniciais = [
-            (None, "02011-200", "Rua Voluntários da Pátria", "Santana", "Zona Norte", 92, "NORMAL", agora),
-            (None, "01310-100", "Avenida Paulista", "Bela Vista", "Centro", 88, "NORMAL", agora),
-            (None, "05422-010", "Rua Teodoro Sampaio", "Pinheiros", "Zona Oeste", 95, "NORMAL", agora),
-            (None, "08210-000", "Rua Virgínia Ferni", "Itaquera", "Zona Leste", 15, "SEM_AGUA", agora),
-            (None, "03308-000", "Rua Tuiuti", "Tatuapé", "Zona Leste", 84, "NORMAL", agora),
-            (None, "04750-000", "Avenida Adolfo Pinheiro", "Santo Amaro", "Zona Sul", 90, "NORMAL", agora),
-            (None, "04849-000", "Avenida Dona Belmira Marin", "Grajaú", "Extremo Sul", 78, "NORMAL", agora),
-        ]
-        cursor.executemany(
-            """
-            INSERT INTO unidades_sp (usuario_id, cep, logradouro, bairro, zona, nivel_percentual, status, atualizado_em)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            unidades_iniciais,
-        )
-
     conn.commit()
     conn.close()
 
@@ -228,8 +282,30 @@ def init_db():
 init_db()
 
 
+def verificar_cep_dispositivo_em_outra_conta(cursor, device_id: str, usuario_id: int) -> bool:
+    """Retorna True se outra conta ativa já vinculou este device_id a um CEP no mapa."""
+    dono_mapa = cursor.execute(
+        """
+        SELECT m.usuario_id
+        FROM unidades_sp m
+        INNER JOIN usuarios u ON u.id = m.usuario_id
+        WHERE UPPER(m.device_id) = ? AND m.usuario_id != ?
+        LIMIT 1
+        """,
+        (device_id, usuario_id),
+    ).fetchone()
+    return bool(dono_mapa)
+
+
+def calcular_percentual_reservatorio(distancia_cm: float, profundidade_cm: float, nivel: int) -> int:
+    if nivel == 0 or profundidade_cm <= DISTANCIA_CHEIO_CM:
+        return 0
+    faixa_util = profundidade_cm - DISTANCIA_CHEIO_CM
+    bruto = ((profundidade_cm - distancia_cm) / faixa_util) * 100.0
+    return max(0, min(100, round(bruto)))
+
+
 def houve_mudanca_brusca(ultimo_registro, nova_distancia, nova_luz, novo_nivel, novo_alarme, novo_manual, novo_servo):
-    """Retorna True apenas se houve alteração relevante em relação à última leitura gravada."""
     if ultimo_registro is None:
         return True
 
@@ -240,21 +316,16 @@ def houve_mudanca_brusca(ultimo_registro, nova_distancia, nova_luz, novo_nivel, 
     ult_manual = 1 if ultimo_registro["modo_manual"] else 0
     ult_servo = int(ultimo_registro["servo_angulo"] or 0)
 
-    # 1. Mudança brusca de distância (ex: >= 1.5 cm)
     if abs(nova_distancia - ult_dist) >= LIMIAR_MUDANCA_DISTANCIA_CM:
         return True
-
-    # 2. Mudança de nível do reservatório (Cheio / Médio / Crítico / Fora de alcance)
     if novo_nivel != ult_nivel:
         return True
 
-    # 3. Abertura ou fechamento da tampa (cruzamento do limiar LDR 200) ou variação brusca de luz
     tampa_antes = ult_luz > 200
     tampa_agora = nova_luz > 200
     if tampa_antes != tampa_agora or abs(nova_luz - ult_luz) >= LIMIAR_MUDANCA_LUZ:
         return True
 
-    # 4. Mudança no estado da válvula, alarme silenciado ou modo manual
     if novo_servo != ult_servo or novo_alarme != ult_alarme or novo_manual != ult_manual:
         return True
 
@@ -262,7 +333,6 @@ def houve_mudanca_brusca(ultimo_registro, nova_distancia, nova_luz, novo_nivel, 
 
 
 def salvar_leitura_no_banco(device_id, dados):
-    """Grava a telemetria se ao menos um usuário estiver conectado ao dispositivo."""
     if not device_id:
         return False
 
@@ -331,18 +401,97 @@ def salvar_leitura_no_banco(device_id, dados):
     return True
 
 
+def sincronizar_unidade_mapa(device_id: str, dados: dict):
+    """Atualiza em tempo real o ponto georreferenciado no mapa de São Paulo via telemetria MQTT."""
+    if not device_id:
+        return
+
+    conn = sqlite3.connect(DB_FILE)
+    conn.row_factory = sqlite3.Row
+    cursor = conn.cursor()
+
+    unidade = cursor.execute(
+        """
+        SELECT u.id, u.nivel_percentual, u.status
+        FROM unidades_sp u
+        INNER JOIN dispositivos d
+            ON d.usuario_id = u.usuario_id
+           AND UPPER(d.device_id) = UPPER(u.device_id)
+           AND d.conectado = 1
+        WHERE UPPER(u.device_id) = UPPER(?)
+          AND u.cep IS NOT NULL
+          AND TRIM(u.cep) != ''
+        """,
+        (device_id,),
+    ).fetchone()
+
+    if not unidade:
+        conn.close()
+        return
+
+    distancia_cm = float(dados.get("distancia_cm", dados.get("distancia", 0)) or 0)
+    nivel = int(dados.get("nivel", 0) or 0)
+
+    profundidade_cm = None
+    if dados.get("profundidade_cm") is not None:
+        try:
+            profundidade_cm = float(dados.get("profundidade_cm"))
+        except (TypeError, ValueError):
+            profundidade_cm = None
+
+    if profundidade_cm is None or profundidade_cm <= DISTANCIA_CHEIO_CM:
+        disp = cursor.execute(
+            "SELECT profundidade_cm FROM dispositivos WHERE UPPER(device_id) = UPPER(?) AND conectado = 1 LIMIT 1",
+            (device_id,),
+        ).fetchone()
+        profundidade_cm = (
+            float(disp["profundidade_cm"])
+            if disp and disp["profundidade_cm"]
+            else PROFUNDIDADE_PADRAO_CM
+        )
+
+    percentual = calcular_percentual_reservatorio(distancia_cm, profundidade_cm, nivel)
+    novo_status = "SEM_AGUA" if (nivel == 3 or (nivel != 0 and percentual <= 15)) else "NORMAL"
+
+    if unidade["nivel_percentual"] != percentual or unidade["status"] != novo_status:
+        agora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        cursor.execute(
+            """
+            UPDATE unidades_sp
+            SET nivel_percentual = ?, status = ?, atualizado_em = ?
+            WHERE UPPER(device_id) = UPPER(?)
+            """,
+            (percentual, novo_status, agora, device_id),
+        )
+        conn.commit()
+
+    conn.close()
+
+
 # ==========================================
 # CLIENTE MQTT E SERVIDOR WEBSOCKET LOCAL
 # ==========================================
 mqtt_client_global = None
+ultimo_ping_mqtt_por_device: dict[str, float] = {}
 
 WS_PORT = int(os.environ.get("WS_PORT", 8085))
 ws_clientes = set()
 ws_loop = None
 
 
+def obter_status_mqtt_dispositivo(device_id: str) -> bool:
+    """Retorna True somente se o broker MQTT está conectado e houve telemetria recente."""
+    if not device_id:
+        return False
+    if mqtt_client_global is None or not mqtt_client_global.is_connected():
+        return False
+    ultimo_ping = ultimo_ping_mqtt_por_device.get(device_id.strip().upper())
+    if ultimo_ping is None:
+        return False
+    return (time.time() - ultimo_ping) <= MQTT_TELEMETRIA_TIMEOUT_S
+
+
 def transmitir_telemetria_ws(device_id, topico, dados):
-    """Repassa toda leitura do MQTT imediatamente para todos os dashboards conectados."""
     if ws_loop is None or not ws_clientes:
         return
 
@@ -361,7 +510,6 @@ def transmitir_telemetria_ws(device_id, topico, dados):
 
 
 def transmitir_status_mqtt_ws(conectado: bool):
-    """Notifica os dashboards conectados se o backend está ligado ao broker MQTT."""
     if ws_loop is None or not ws_clientes:
         return
 
@@ -449,6 +597,7 @@ def on_connect(client, userdata, flags, reason_code, properties=None):
 
 def on_disconnect(client, userdata, disconnect_flags=None, reason_code=None, properties=None):
     print(f"[MQTT] Desconectado do broker {MQTT_BROKER} (código: {reason_code})")
+    ultimo_ping_mqtt_por_device.clear()
     transmitir_status_mqtt_ws(False)
 
 
@@ -462,8 +611,11 @@ def on_message(client, userdata, msg):
         payload_str = msg.payload.decode("utf-8")
         dados = json.loads(payload_str)
 
+        ultimo_ping_mqtt_por_device[device_id] = time.time()
+
         transmitir_telemetria_ws(device_id, msg.topic, dados)
         salvar_leitura_no_banco(device_id, dados)
+        sincronizar_unidade_mapa(device_id, dados)
     except Exception as e:
         print(f"[MQTT] Erro ao processar telemetria: {e}")
 
@@ -484,14 +636,12 @@ def loop_mqtt_worker():
 
 
 def iniciar_mqtt():
-    # Evita conectar duas vezes quando o reloader do Flask (debug=True) reinicia o processo
     if os.environ.get("WERKZEUG_RUN_MAIN") == "true" or not app.debug:
         thread = threading.Thread(target=loop_mqtt_worker, daemon=True)
         thread.start()
 
 
 def autenticar_ou_criar_usuario_social(nome, email, foto_url=None):
-    """Localiza o usuário pelo e-mail no SQLite ou cria automaticamente e retorna token + dados."""
     email = email.strip().lower()
     nome = (nome or email.split("@")[0]).strip()
     foto_inicial = (foto_url or "").strip() or None
@@ -535,7 +685,6 @@ def autenticar_ou_criar_usuario_social(nome, email, foto_url=None):
 
 
 def enviar_email_codigo(destinatario, nome, codigo):
-    """Envia um e-mail HTML com o código de recuperação de 6 dígitos via SMTP."""
     if not SMTP_EMAIL or not SMTP_PASSWORD:
         raise RuntimeError("SMTP_EMAIL ou SMTP_PASSWORD não configurados no .env.")
 
@@ -591,6 +740,22 @@ def _serializar_dispositivo(row):
     }
 
 
+@app.route("/api/dispositivos-fabrica", methods=["GET"])
+def listar_dispositivos_fabrica():
+    conn = sqlite3.connect(DB_FILE)
+    conn.row_factory = sqlite3.Row
+    rows = conn.execute(
+        """
+        SELECT df.device_id, df.modelo, df.lote, u.zona AS zona_vinculada, u.bairro AS bairro_vinculado
+        FROM dispositivos_fabrica df
+        LEFT JOIN unidades_sp u ON UPPER(u.device_id) = UPPER(df.device_id)
+        ORDER BY df.device_id ASC
+        """
+    ).fetchall()
+    conn.close()
+    return jsonify([dict(r) for r in rows]), 200
+
+
 @app.route("/api/dispositivos", methods=["GET"])
 def listar_dispositivos():
     usuario_id = request.args.get("usuario_id", type=int)
@@ -627,22 +792,21 @@ def cadastrar_dispositivo():
         profundidade_cm = (
             float(profundidade_informada)
             if profundidade_informada is not None
-            else 28.0
+            else PROFUNDIDADE_PADRAO_CM
         )
     except (TypeError, ValueError):
-        profundidade_cm = 28.0
+        profundidade_cm = PROFUNDIDADE_PADRAO_CM
 
     if not usuario_id or not device_id:
         return jsonify({"erro": "Informe o ID do dispositivo."}), 400
 
     if profundidade_cm < 10.0 or profundidade_cm > 380.0:
-        profundidade_cm = 28.0
+        profundidade_cm = PROFUNDIDADE_PADRAO_CM
 
     conn = sqlite3.connect(DB_FILE)
     conn.row_factory = sqlite3.Row
     cursor = conn.cursor()
 
-    # 1. Verifica se o serial existe no estoque de fábrica
     existe_fabrica = cursor.execute(
         "SELECT device_id FROM dispositivos_fabrica WHERE device_id = ?",
         (device_id,),
@@ -654,16 +818,16 @@ def cadastrar_dispositivo():
             "erro": f"Código '{device_id}' não encontrado na base de fábrica. Verifique a etiqueta do aparelho."
         }), 404
 
-    # 2. Se outra conta já calibrou a profundidade desse reservatório, reaproveita como padrão
+    # Reaproveita profundidade já calibrada para este dispositivo físico, se o usuário não informou outra
     if profundidade_informada is None:
         existente = cursor.execute(
-            "SELECT profundidade_cm FROM dispositivos WHERE device_id = ? LIMIT 1",
+            "SELECT profundidade_cm FROM dispositivos WHERE UPPER(device_id) = ? LIMIT 1",
             (device_id,),
         ).fetchone()
         if existente and existente["profundidade_cm"]:
             profundidade_cm = float(existente["profundidade_cm"])
 
-    # 3. Desconecta os outros aparelhos deste usuário e ativa o escolhido (1:N permitido entre contas)
+    # Desativa apenas outros dispositivos da MESMA conta (1:N preservado entre contas)
     cursor.execute(
         "UPDATE dispositivos SET conectado = 0 WHERE usuario_id = ?",
         (usuario_id,),
@@ -687,7 +851,7 @@ def cadastrar_dispositivo():
         """
         SELECT id, device_id, apelido, profundidade_cm, conectado, criado_em
         FROM dispositivos
-        WHERE usuario_id = ? AND device_id = ?
+        WHERE usuario_id = ? AND UPPER(device_id) = ?
         """,
         (usuario_id, device_id),
     ).fetchone()
@@ -720,7 +884,7 @@ def alternar_conexao_dispositivo(device_id):
         """
         UPDATE dispositivos
         SET conectado = ?
-        WHERE usuario_id = ? AND device_id = ?
+        WHERE usuario_id = ? AND UPPER(device_id) = ?
         """,
         (1 if conectado else 0, usuario_id, device_id),
     )
@@ -731,7 +895,7 @@ def alternar_conexao_dispositivo(device_id):
         """
         SELECT id, device_id, apelido, profundidade_cm, conectado, criado_em
         FROM dispositivos
-        WHERE usuario_id = ? AND device_id = ?
+        WHERE usuario_id = ? AND UPPER(device_id) = ?
         """,
         (usuario_id, device_id),
     ).fetchone()
@@ -764,7 +928,7 @@ def atualizar_profundidade_dispositivo(device_id):
     vinculo = cursor.execute(
         """
         SELECT id FROM dispositivos
-        WHERE usuario_id = ? AND device_id = ?
+        WHERE usuario_id = ? AND UPPER(device_id) = ?
         """,
         (usuario_id, device_id),
     ).fetchone()
@@ -773,12 +937,11 @@ def atualizar_profundidade_dispositivo(device_id):
         conn.close()
         return jsonify({"erro": "Dispositivo não encontrado para este usuário."}), 404
 
-    # Sincroniza a profundidade física do reservatório para todos os usuários vinculados a ele
     cursor.execute(
         """
         UPDATE dispositivos
         SET profundidade_cm = ?
-        WHERE device_id = ?
+        WHERE UPPER(device_id) = ?
         """,
         (profundidade_cm, device_id),
     )
@@ -788,7 +951,7 @@ def atualizar_profundidade_dispositivo(device_id):
         """
         SELECT id, device_id, apelido, profundidade_cm, conectado, criado_em
         FROM dispositivos
-        WHERE usuario_id = ? AND device_id = ?
+        WHERE usuario_id = ? AND UPPER(device_id) = ?
         """,
         (usuario_id, device_id),
     ).fetchone()
@@ -808,10 +971,17 @@ def excluir_dispositivo(device_id):
     conn = sqlite3.connect(DB_FILE)
     cursor = conn.cursor()
     cursor.execute(
-        "DELETE FROM dispositivos WHERE usuario_id = ? AND device_id = ?",
+        "DELETE FROM dispositivos WHERE usuario_id = ? AND UPPER(device_id) = ?",
         (usuario_id, device_id),
     )
     removidos = cursor.rowcount
+
+    # Remove do mapa apenas se pertencer à mesma conta que está excluindo o aparelho
+    cursor.execute(
+        "DELETE FROM unidades_sp WHERE usuario_id = ? AND UPPER(device_id) = ?",
+        (usuario_id, device_id),
+    )
+
     conn.commit()
     conn.close()
 
@@ -871,7 +1041,6 @@ def _headers_sabesp():
 
 
 def _obter_catalogo_sistemas_sabesp(forcar: bool = False) -> dict:
-    """Consulta /api/v4/sistemas e retorna um dicionário {idSistema: nome}."""
     agora_ts = time.time()
     if (
         not forcar
@@ -893,7 +1062,7 @@ def _obter_catalogo_sistemas_sabesp(forcar: bool = False) -> dict:
                     mapa[int(sid)] = nome
             if mapa:
                 _cache_sistemas_catalogo["mapa"] = mapa
-                _cache_sistemas_catalogo["expira_em"] = agora_ts + 86400  # 24 horas
+                _cache_sistemas_catalogo["expira_em"] = agora_ts + 86400
                 return mapa
     except Exception as e:
         print(f"[SABESP] Falha ao buscar catálogo /api/v4/sistemas: {e}")
@@ -941,7 +1110,6 @@ def _ler_cache_mananciais_db():
 
 
 def obter_mananciais_rmsp(forcar_atualizacao: bool = False):
-    """Combina /api/v4/sistemas + /api/v4/sistemas/dados/resumo-diario/{data} com cache SQLite."""
     agora_ts = time.time()
     if (
         not forcar_atualizacao
@@ -1006,7 +1174,7 @@ def obter_mananciais_rmsp(forcar_atualizacao: bool = False):
                     "sistemas": sistemas,
                 }
                 _cache_mananciais["payload"] = resultado
-                _cache_mananciais["expira_em"] = agora_ts + 1800  # 30 minutos
+                _cache_mananciais["expira_em"] = agora_ts + 1800
                 _salvar_cache_mananciais_db(data_boletim, sistemas)
                 return resultado
 
@@ -1476,7 +1644,6 @@ def consultar_cep_sp(cep):
     cidade = ""
     uf = ""
 
-    # 1. Consulta ViaCEP
     try:
         resp = http_requests.get(f"https://viacep.com.br/ws/{cep_limpo}/json/", timeout=5)
         if resp.status_code == 200:
@@ -1490,7 +1657,6 @@ def consultar_cep_sp(cep):
     except Exception:
         pass
 
-    # 2. Fallback BrasilAPI caso ViaCEP esteja indisponível
     if not cidade:
         try:
             resp_br = http_requests.get(f"https://brasilapi.com.br/api/cep/v2/{cep_limpo}", timeout=5)
@@ -1527,74 +1693,168 @@ def consultar_cep_sp(cep):
 def cadastrar_unidade_sp():
     dados = request.get_json(silent=True) or {}
     usuario_id = dados.get("usuario_id")
+    device_id = (dados.get("device_id") or "").strip().upper()
+    tipo_imovel = (dados.get("tipo_imovel") or "Residencial").strip()
     cep = (dados.get("cep") or "").strip()
     logradouro = (dados.get("logradouro") or "").strip()
     bairro = (dados.get("bairro") or "").strip()
     zona = (dados.get("zona") or "").strip()
-    nivel_percentual = int(dados.get("nivel_percentual", 100))
 
-    if not cep or not bairro or zona not in ZONAS_SP_VALIDAS:
-        return jsonify({"erro": "Dados incompletos ou zona de São Paulo inválida."}), 400
+    if not usuario_id:
+        return jsonify({"erro": "Faça login para vincular um dispositivo ao mapa."}), 401
 
-    agora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    status = "SEM_AGUA" if nivel_percentual <= 10 else "NORMAL"
+    cep_digitos = re.sub(r"\D", "", cep)
+    if not device_id or len(cep_digitos) != 8 or not bairro or zona not in ZONAS_SP_VALIDAS:
+        return jsonify({"erro": "Selecione um dispositivo conectado e um CEP válido de São Paulo."}), 400
 
     conn = sqlite3.connect(DB_FILE)
+    conn.row_factory = sqlite3.Row
     cursor = conn.cursor()
-    cursor.execute(
+
+    # No mapa 3D, cada aparelho físico pode ter apenas 1 localização (CEP) cadastrada por vez
+    if verificar_cep_dispositivo_em_outra_conta(cursor, device_id, usuario_id):
+        conn.close()
+        return jsonify({
+            "erro": f"O dispositivo '{device_id}' já está vinculado a um CEP por outra conta no mapa."
+        }), 409
+
+    dispositivo_conectado = cursor.execute(
         """
-        INSERT INTO unidades_sp (usuario_id, cep, logradouro, bairro, zona, nivel_percentual, status, atualizado_em)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        SELECT profundidade_cm
+        FROM dispositivos
+        WHERE usuario_id = ?
+          AND UPPER(device_id) = ?
+          AND conectado = 1
+        LIMIT 1
         """,
-        (usuario_id, cep, logradouro, bairro, zona, nivel_percentual, status, agora),
+        (usuario_id, device_id),
+    ).fetchone()
+
+    if not dispositivo_conectado:
+        conn.close()
+        return jsonify({
+            "erro": f"O dispositivo '{device_id}' não está conectado na sua conta. Conecte-o no painel principal antes de vincular um CEP."
+        }), 403
+
+    # Atualiza apenas o registro do PRÓPRIO dono, nunca apagando vínculos de terceiros
+    cursor.execute(
+        "DELETE FROM unidades_sp WHERE UPPER(device_id) = ? AND usuario_id = ?",
+        (device_id, usuario_id),
     )
-    unidade_id = cursor.lastrowid
-    conn.commit()
+
+    nivel_percentual = None
+    status = "AGUARDANDO_DADOS"
+
+    ultima_leitura = cursor.execute(
+        """
+        SELECT distancia_cm, nivel
+        FROM leituras
+        WHERE UPPER(device_id) = ?
+        ORDER BY id DESC LIMIT 1
+        """,
+        (device_id,),
+    ).fetchone()
+
+    if ultima_leitura:
+        prof = (
+            float(dispositivo_conectado["profundidade_cm"])
+            if dispositivo_conectado["profundidade_cm"]
+            else PROFUNDIDADE_PADRAO_CM
+        )
+        nivel_sensor = int(ultima_leitura["nivel"] or 0)
+        nivel_percentual = calcular_percentual_reservatorio(
+            float(ultima_leitura["distancia_cm"] or 0),
+            prof,
+            nivel_sensor,
+        )
+        status = (
+            "SEM_AGUA"
+            if (nivel_sensor == 3 or (nivel_sensor != 0 and nivel_percentual <= 15))
+            else "NORMAL"
+        )
+
+    agora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    try:
+        cursor.execute(
+            """
+            INSERT INTO unidades_sp (usuario_id, device_id, tipo_imovel, cep, logradouro, bairro, zona, nivel_percentual, status, atualizado_em)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (usuario_id, device_id, tipo_imovel, cep, logradouro, bairro, zona, nivel_percentual, status, agora),
+        )
+        unidade_id = cursor.lastrowid
+        conn.commit()
+    except sqlite3.IntegrityError:
+        conn.close()
+        return jsonify({
+            "erro": f"O dispositivo '{device_id}' já está vinculado a um CEP por outra conta no mapa."
+        }), 409
+
     conn.close()
 
+    mqtt_online = obter_status_mqtt_dispositivo(device_id)
+
     return jsonify({
-        "mensagem": f"Unidade em {bairro} ({zona}) adicionada ao mapa 3D!",
+        "mensagem": f"Dispositivo {device_id} ({tipo_imovel}) em {bairro} ({zona}) vinculado ao mapa 3D!",
         "unidade": {
             "id": unidade_id,
+            "unidade_codigo": f"UN-{unidade_id:03d}",
+            "eh_proprietario": True,
+            "device_id": device_id,
+            "tipo_imovel": tipo_imovel,
             "cep": cep,
             "logradouro": logradouro,
             "bairro": bairro,
             "zona": zona,
             "nivel_percentual": nivel_percentual,
             "status": status,
+            "mqtt_online": mqtt_online,
+            "mqtt_status": "AO_VIVO" if mqtt_online else "DESCONECTADO",
         },
     }), 201
 
 
-@app.route("/api/unidades/<int:unidade_id>/status", methods=["PATCH"])
-def alternar_status_unidade_sp(unidade_id):
+@app.route("/api/unidades/<int:unidade_id>", methods=["DELETE"])
+def excluir_unidade_sp(unidade_id):
     dados = request.get_json(silent=True) or {}
-    sem_agua = bool(dados.get("sem_agua"))
-    novo_status = "SEM_AGUA" if sem_agua else "NORMAL"
-    novo_nivel = 0 if sem_agua else 95
-    agora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    usuario_id = request.args.get("usuario_id", type=int) or dados.get("usuario_id")
+
+    if not usuario_id:
+        return jsonify({"erro": "Identificação da conta obrigatória para excluir."}), 401
 
     conn = sqlite3.connect(DB_FILE)
+    conn.row_factory = sqlite3.Row
     cursor = conn.cursor()
-    cursor.execute(
-        """
-        UPDATE unidades_sp
-        SET status = ?, nivel_percentual = ?, atualizado_em = ?
-        WHERE id = ?
-        """,
-        (novo_status, novo_nivel, agora, unidade_id),
+
+    unidade = cursor.execute(
+        "SELECT id, usuario_id, device_id, bairro FROM unidades_sp WHERE id = ?",
+        (unidade_id,),
+    ).fetchone()
+
+    if not unidade:
+        conn.close()
+        return jsonify({"erro": "Ponto de monitoramento não encontrado."}), 404
+
+    proprietario_id = unidade["usuario_id"]
+    device_id = (unidade["device_id"] or "").strip().upper()
+
+    pertence_a_conta = (
+        proprietario_id is not None and int(proprietario_id) == int(usuario_id)
     )
-    alterados = cursor.rowcount
+
+    if not pertence_a_conta or not device_id:
+        conn.close()
+        return jsonify({
+            "erro": "Você só pode excluir dispositivos vinculados à sua própria conta."
+        }), 403
+
+    cursor.execute("DELETE FROM unidades_sp WHERE id = ?", (unidade_id,))
     conn.commit()
     conn.close()
 
-    if alterados == 0:
-        return jsonify({"erro": "Unidade não encontrada."}), 404
-
     return jsonify({
+        "mensagem": f"Dispositivo {device_id} ({unidade['bairro']}) removido do mapa.",
         "id": unidade_id,
-        "status": novo_status,
-        "nivel_percentual": novo_nivel,
     }), 200
 
 
@@ -1620,14 +1880,35 @@ def api_publica_mananciais():
 def api_publica_abastecimento():
     filtro_zona = (request.args.get("zona") or "").strip()
     forcar_sabesp = request.args.get("refresh") == "1"
+    usuario_solicitante = request.args.get("usuario_id", type=int)
 
     conn = sqlite3.connect(DB_FILE)
     conn.row_factory = sqlite3.Row
+
     rows = conn.execute(
         """
-        SELECT id, cep, logradouro, bairro, zona, nivel_percentual, status, atualizado_em
-        FROM unidades_sp
-        ORDER BY id ASC
+        SELECT DISTINCT
+            u.id,
+            u.usuario_id,
+            u.device_id,
+            u.tipo_imovel,
+            u.cep,
+            u.logradouro,
+            u.bairro,
+            u.zona,
+            u.nivel_percentual,
+            u.status,
+            u.atualizado_em
+        FROM unidades_sp u
+        INNER JOIN dispositivos d
+            ON d.usuario_id = u.usuario_id
+           AND UPPER(d.device_id) = UPPER(u.device_id)
+           AND d.conectado = 1
+        WHERE u.cep IS NOT NULL
+          AND TRIM(u.cep) != ''
+          AND u.device_id IS NOT NULL
+          AND TRIM(u.device_id) != ''
+        ORDER BY u.id ASC
         """
     ).fetchall()
     conn.close()
@@ -1642,16 +1923,34 @@ def api_publica_abastecimento():
     for r in rows:
         z = r["zona"]
         if z in agrupado:
-            agrupado[z].append({
+            mqtt_online = obter_status_mqtt_dispositivo(r["device_id"])
+            eh_proprietario = bool(
+                usuario_solicitante is not None
+                and r["usuario_id"] is not None
+                and int(r["usuario_id"]) == int(usuario_solicitante)
+            )
+            cep_bruto = r["cep"] or ""
+            cep_mascarado = f"{cep_bruto[:5]}-***" if len(cep_bruto) >= 5 else "***"
+
+            unidade_payload = {
                 "id": r["id"],
-                "cep": r["cep"],
-                "logradouro": r["logradouro"] or "",
+                "unidade_codigo": f"UN-{int(r['id']):03d}",
+                "eh_proprietario": eh_proprietario,
+                "device_id": r["device_id"] if eh_proprietario else None,
+                "tipo_imovel": r["tipo_imovel"] or "Residencial",
+                "cep": cep_bruto if eh_proprietario else cep_mascarado,
                 "bairro": r["bairro"],
                 "zona": z,
                 "nivel_percentual": r["nivel_percentual"],
                 "status": r["status"],
+                "mqtt_online": mqtt_online,
+                "mqtt_status": "AO_VIVO" if mqtt_online else "DESCONECTADO",
                 "atualizado_em": r["atualizado_em"],
-            })
+            }
+            if eh_proprietario and r["logradouro"]:
+                unidade_payload["logradouro"] = r["logradouro"]
+
+            agrupado[z].append(unidade_payload)
 
     regioes = []
     alertas = []
@@ -1681,11 +1980,13 @@ def api_publica_abastecimento():
             })
 
     sabesp = obter_mananciais_rmsp(forcar_atualizacao=forcar_sabesp)
+    broker_conectado = bool(mqtt_client_global and mqtt_client_global.is_connected())
 
     return jsonify({
         "fonte": "HydroMonitor SP — API Pública de Monitoramento Hídrico",
         "municipio": "São Paulo - SP",
         "atualizado_em": datetime.now().isoformat(timespec="seconds"),
+        "mqtt_broker_conectado": broker_conectado,
         "total_alertas_ativos": len(alertas),
         "alertas": alertas,
         "mananciais_meta": {
