@@ -249,6 +249,7 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
   const mqttClientRef = useRef(null);
   const topicoInscritoRef = useRef(null);
   const dispositivoAtivoRef = useRef(null);
+  const ultimaLeituraMQTTRef = useRef(null);
   const userMenuRef = useRef(null);
   const userHoverTimeoutRef = useRef(null);
   const fotoInputRef = useRef(null);
@@ -256,6 +257,11 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
   const leituraValida = Boolean(
     telemetria && dispositivoAtivo?.id && telemetria.device_id === dispositivoAtivo.id
   );
+  const profundidadeRecebida = Number(telemetria?.profundidade_cm);
+  const profundidadeAtiva =
+    leituraValida && Number.isFinite(profundidadeRecebida) && profundidadeRecebida >= 10 && profundidadeRecebida <= 380
+      ? profundidadeRecebida
+      : dispositivoAtivo?.profundidade ?? PROFUNDIDADE_PADRAO_CM;
   const {
     notificacoesAtivas,
     solicitandoNotificacao,
@@ -271,7 +277,7 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
     porcentagem: leituraValida ? calcularPercentual(
       telemetria.distancia_cm,
       Number(telemetria.nivel),
-      dispositivoAtivo.profundidade ?? PROFUNDIDADE_PADRAO_CM
+      profundidadeAtiva
     ) : null,
     distanciaCm: leituraValida ? telemetria.distancia_cm : null,
     luz: leituraValida ? telemetria.luz : null,
@@ -511,7 +517,7 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
 
   const aplicarLeitura = useCallback((data, deviceId) => {
     if (!data) return;
-    setTelemetria({
+    const leitura = {
       device_id: deviceId,
       distancia_cm: data.distancia_cm ?? data.distancia ?? 0,
       luz: data.luz ?? 0,
@@ -520,7 +526,9 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
       modo_manual: Boolean(data.modo_manual),
       alarme_silenciado: Boolean(data.alarme_silenciado),
       profundidade_cm: data.profundidade_cm ?? null,
-    });
+    };
+    ultimaLeituraMQTTRef.current = leitura;
+    setTelemetria(leitura);
     setUltimaHora(new Date().toLocaleTimeString());
   }, []);
 
@@ -730,7 +738,7 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
 
   // --- COMANDOS VIA API REST -> MQTT (PRESERVA O LOG NO SQLITE) ---
   async function enviarComandoParaDispositivo(deviceId, cmd) {
-    if (!deviceId || !mqttConectado) return false;
+    if (!deviceId) return false;
     try {
       const res = await fetch(`${API_URL}/api/comandos`, {
         method: "POST",
@@ -765,10 +773,7 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
     );
     setDrawerAberto(false);
 
-    enviarComandoParaDispositivo(
-      devNorm.id,
-      `PROFUNDIDADE:${devNorm.profundidade}`
-    );
+    // Selecionar um dispositivo não deve sobrescrever sua calibração física.
 
     if (!usuario?.id) return;
     try {
@@ -859,42 +864,46 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
   }
 
   async function handleAtualizarProfundidade(deviceId, profundidade) {
-    setDispositivos((prev) =>
-      prev.map((d) =>
-        d.id === deviceId ? normalizarDispositivo({ ...d, profundidade }) : d
-      )
-    );
-
-    if (dispositivoAtivo?.id === deviceId) {
-      setDispositivoAtivo((prev) =>
-        prev ? normalizarDispositivo({ ...prev, profundidade }) : prev
+    const valor = Number(profundidade);
+    if (!usuario?.id || !Number.isFinite(valor) || valor < 10 || valor > 380) {
+      return { ok: false, erro: "Informe uma profundidade válida e verifique a sessão." };
+    }
+    try {
+      const res = await fetch(
+        `${API_URL}/api/dispositivos/${encodeURIComponent(deviceId)}/profundidade`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ usuario_id: usuario.id, profundidade_cm: valor }),
+        }
       );
-    }
-
-    if (usuario?.id) {
-      try {
-        await fetch(
-          `${API_URL}/api/dispositivos/${encodeURIComponent(deviceId)}/profundidade`,
-          {
-            method: "PATCH",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              usuario_id: usuario.id,
-              profundidade_cm: profundidade,
-            }),
-          }
-        );
-      } catch (err) {
-        console.error("Erro ao salvar profundidade no servidor:", err);
+      const data = await res.json();
+      if (!res.ok || !data.dispositivo) {
+        return { ok: false, erro: data.erro || "Não foi possível salvar a profundidade." };
       }
+      const salvo = normalizarDispositivo(data.dispositivo);
+      setDispositivos((prev) => prev.map((d) => d.id === deviceId ? { ...d, profundidade: salvo.profundidade } : d));
+      setDispositivoAtivo((prev) => prev?.id === deviceId ? { ...prev, profundidade: salvo.profundidade } : prev);
+      const leituraAnterior = ultimaLeituraMQTTRef.current;
+      const enviadoMqtt = await enviarComandoParaDispositivo(deviceId, `PROFUNDIDADE:${salvo.profundidade}`);
+      if (!enviadoMqtt) return { ok: true, enviadoMqtt: false, confirmado: false };
+
+      // O sucesso do POST confirma a publicação, não a execução no ESP32.
+      // Aguardar uma leitura nova do aparelho com a profundidade aplicada.
+      const prazo = Date.now() + 8000;
+      while (Date.now() < prazo && dispositivoAtivoRef.current?.id === deviceId) {
+        const leitura = ultimaLeituraMQTTRef.current;
+        if (leitura && leitura !== leituraAnterior && leitura.device_id === deviceId &&
+            Math.abs(Number(leitura.profundidade_cm) - salvo.profundidade) < 0.05) {
+          return { ok: true, enviadoMqtt: true, confirmado: true };
+        }
+        await new Promise((resolve) => setTimeout(resolve, 200));
+      }
+      return { ok: true, enviadoMqtt: true, confirmado: false };
+    } catch (err) {
+      console.error("Erro ao salvar profundidade:", err);
+      return { ok: false, erro: "Não foi possível confirmar o salvamento no servidor. Tente novamente." };
     }
-
-    const enviadoMqtt = await enviarComandoParaDispositivo(
-      deviceId,
-      `PROFUNDIDADE:${profundidade}`
-    );
-
-    return { enviadoMqtt };
   }
 
   async function handleRemoverDispositivo(id) {
@@ -936,15 +945,12 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
     }
   }
 
-  const profundidadeAtiva =
-    dispositivoAtivo?.profundidade ?? PROFUNDIDADE_PADRAO_CM;
-
   let percent = 0;
   let NivelIcon = HelpCircle;
   let nivelTexto = "Dispositivo Desconectado";
   let nivelClasse = "level-badge level-0";
 
-  if (telemetria) {
+  if (leituraValida) {
     percent = calcularPercentual(
       telemetria.distancia_cm,
       telemetria.nivel,
@@ -1501,9 +1507,9 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
           <section className="card ops-card">
             <h2>Como o sistema opera</h2>
             <ul className="ops-list">
-              <li><Clock size={15} className="icon-fixed" /><span>Gravação no banco</span><b>2 s</b></li>
-              <li><RefreshCw size={15} className="icon-fixed" /><span>Atualização da tela</span><b>2 s</b></li>
-              <li><Ruler size={15} className="icon-fixed" /><span>Leitura serial</span><b>500 ms</b></li>
+              <li><Clock size={15} className="icon-fixed" /><span>Gravação no banco</span><b>Por mudança</b></li>
+              <li><RefreshCw size={15} className="icon-fixed" /><span>Consulta ao histórico</span><b>2 s</b></li>
+              <li><Ruler size={15} className="icon-fixed" /><span>Telemetria MQTT</span><b>1 s</b></li>
               <li><Sun size={15} className="icon-fixed" /><span>Tampa aberta acima de</span><b>LDR 200</b></li>
               <li><Ruler size={15} className="icon-fixed" /><span>Profundidade da caixa</span><b>{profundidadeAtiva} cm</b></li>
               <li><BarChart3 size={15} className="icon-fixed" /><span>Capacidade estimada</span><b>{telemetria ? `${percent}%` : "0%"}</b></li>
@@ -1511,7 +1517,7 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
             <p className="ops-rule">
               <ShieldCheck size={16} className="icon-fixed" />
               <span>
-                Em nível crítico ou cheio, o servo ajusta a válvula sozinho e o alarme dispara.
+                No modo automático, a válvula acompanha o nível da água; o alarme sinaliza o nível crítico.
               </span>
             </p>
           </section>

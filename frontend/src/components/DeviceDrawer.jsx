@@ -78,7 +78,7 @@ export function DeviceDrawer({
       String(dispositivoAtivo.profundidade ?? PROFUNDIDADE_PADRAO)
     );
     setFeedbackCalibracao(null);
-  }, [dispositivoAtivo]);
+  }, [dispositivoAtivo?.id]);
 
   function validarProfundidade(valor) {
     const profundidade = Number(valor);
@@ -125,19 +125,27 @@ export function DeviceDrawer({
         validacao.profundidade
       );
 
+      if (!resultado?.ok) {
+        setFeedbackCalibracao({ tipo: "erro", texto: resultado?.erro || "Não foi possível salvar a profundidade." });
+        return;
+      }
       setEditandoProfundidade(false);
 
-      if (resultado?.enviadoMqtt) {
+      if (resultado.confirmado) {
         setFeedbackCalibracao({
           tipo: "ok",
-          texto: `Profundidade (${validacao.profundidade} cm) salva e enviada ao HydroSaver!`,
+          texto: `Profundidade (${validacao.profundidade} cm) confirmada pelo HydroSaver!`,
         });
       } else {
         setFeedbackCalibracao({
           tipo: "aviso",
-          texto: `Profundidade (${validacao.profundidade} cm) salva na conta. Conecte ao MQTT para sincronizar com o aparelho.`,
+          texto: resultado.enviadoMqtt
+            ? "Profundidade salva no servidor, mas o HydroSaver ainda não confirmou. Verifique a conexão e tente novamente."
+            : "Profundidade salva no servidor, mas o comando não foi publicado. Verifique o MQTT do backend e tente novamente.",
         });
       }
+    } catch (err) {
+      setFeedbackCalibracao({ tipo: "erro", texto: "Erro ao calibrar o HydroSaver. Tente novamente." });
     } finally {
       setSalvandoProfundidade(false);
     }
@@ -386,10 +394,12 @@ export function DeviceDrawer({
                 </p>
               )}
 
-              {telemetria?.profundidade_cm != null && (
+              {telemetria?.device_id === dispositivoAtivo?.id && telemetria?.profundidade_cm != null && (
                 <p className="calibration-hw-status">
-                  Confirmado no HydroSaver: <b>{telemetria.profundidade_cm} cm</b> de
-                  profundidade.
+                  Informado pelo HydroSaver: <b>{telemetria.profundidade_cm} cm</b>.
+                  {Math.abs(Number(telemetria.profundidade_cm) - Number(profundidadeAtiva)) >= 0.05 && (
+                    <> Calibração divergente do cadastro. Salve novamente para sincronizar.</>
+                  )}
                 </p>
               )}
 

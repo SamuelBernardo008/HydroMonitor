@@ -35,7 +35,7 @@ SMTP_EMAIL = os.environ.get("SMTP_EMAIL", "")
 SMTP_PASSWORD = os.environ.get("SMTP_PASSWORD", "")
 
 # ==========================================
-# CONFIGURAÇÕES MQTT (MOSQUITTO)
+# CONFIGURAÇÕES MQTT (EMQX)
 # ==========================================
 MQTT_BROKER = "broker.emqx.io"
 MQTT_PORT = 1883

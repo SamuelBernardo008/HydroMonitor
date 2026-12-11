@@ -6,8 +6,8 @@
 // ==========================================
 // 1. CONFIGURAÇÕES DE REDE E BROKER MQTT
 // ==========================================
-const char* ssid = "S1261091 6259";
-const char* password = "0+34Uo64";
+const char* ssid = "Wokwi-GUEST";
+const char* password = "";
 
 const char* mqtt_server = "broker.emqx.io";
 const int mqtt_port = 1883;
@@ -117,7 +117,7 @@ void conectarWiFi() {
 
 void reconectarMQTT() {
   while (!client.connected()) {
-    Serial.print("Conectando ao Broker Mosquitto...");
+    Serial.print("Conectando ao broker EMQX...");
     String clientId = "ESP32-" + String(device_id) + "-" + String(random(0xffff), HEX);
 
     if (client.connect(clientId.c_str())) {
@@ -182,21 +182,6 @@ void loop() {
     reconectarMQTT();
   }
   client.loop();
-
-  // 0. Leitura de Comandos da Serial (backup local)
-  if (Serial.available() > 0) {
-    char comando = Serial.read();
-    if (comando == 'M') {
-      alarmeSilenciado = true;
-    } else if (comando == 'S') {
-      if (!controleManualAtivo) {
-        controleManualAtivo = true;
-        posicaoServoManual = (nivelAnterior == 3);
-      } else {
-        posicaoServoManual = !posicaoServoManual;
-      }
-    }
-  }
 
   // 1. LED Branco via LDR
   int leituraLDR = analogRead(LDR_PIN);
@@ -321,7 +306,7 @@ void loop() {
     anguloServoAnterior = anguloAlvo;
   }
 
-  // 7. Montagem e Envio do JSON (via Serial e via MQTT a cada 1 segundo)
+  // 7. Montagem e publicação da telemetria MQTT (intervalo de 1 segundo)
   if (millis() - ultimoEnvioDados >= 1000) {
     ultimoEnvioDados = millis();
 
@@ -333,7 +318,6 @@ void loop() {
                          ",\"servo_angulo\":" + String(anguloAlvo) +
                          ",\"profundidade_cm\":" + String(profundidadeCaixaCm, 1) + "}";
 
-    Serial.println(jsonPayload);
     client.publish(topico_telemetria, jsonPayload.c_str());
   }
 
