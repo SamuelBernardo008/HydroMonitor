@@ -28,6 +28,7 @@ import {
   MAPA_INTERVALO_MS,
   DISTANCIA_CHEIO_CM,
   PROFUNDIDADE_PADRAO_CM,
+  LIMIAR_ALERTA_ZONA_DISPOSITIVOS,
 } from "../config";
 
 const ZONAS_GEOMETRIA = [
@@ -728,7 +729,7 @@ export default function MapaSaoPaulo3D({
     setTimeout(() => setCopiado(false), 2000);
   }
 
-  // Sincroniza os dados da API com a telemetria ao vivo e a profundidade configurada no dispositivo
+  // Sincroniza os dados da API com a telemetria ao vivo e aplica o limiar de 5 HydroSavers críticos por zona
   const dadosApiSincronizados = useMemo(() => {
     if (!dadosApi) return null;
 
@@ -777,8 +778,6 @@ export default function MapaSaoPaulo3D({
           };
         }
 
-        // Caso ainda não haja pacote MQTT novo no navegador, mas a API tenha retornado
-        // distância e nível brutos, recalcula usando a profundidade atual do dispositivo
         if (
           devicePareado?.profundidade !== undefined &&
           u.distancia_cm !== null &&
@@ -803,19 +802,31 @@ export default function MapaSaoPaulo3D({
       const casasSemAgua = unidadesAtualizadas.filter(
         (u) => u.status === "SEM_AGUA"
       ).length;
+      const emAlertaRegional = casasSemAgua >= LIMIAR_ALERTA_ZONA_DISPOSITIVOS;
 
       return {
         ...regiao,
         unidades: unidadesAtualizadas,
         total_casas_monitoradas: unidadesAtualizadas.length,
         casas_sem_agua: casasSemAgua,
-        status: casasSemAgua > 0 ? "ALERTA_DISTRIBUICAO" : "NORMAL",
+        status: emAlertaRegional ? "ALERTA_DISTRIBUICAO" : "NORMAL",
       };
     });
+
+    const alertasAtivos = regioesAtualizadas
+      .filter((r) => r.status === "ALERTA_DISTRIBUICAO")
+      .map((r) => ({
+        zona: r.zona,
+        casas_sem_agua: r.casas_sem_agua,
+        total_casas_monitoradas: r.total_casas_monitoradas,
+        mensagem: `${r.zona}: ${r.casas_sem_agua} de ${r.total_casas_monitoradas} HydroSaver(s) com nível baixo/crítico`,
+      }));
 
     return {
       ...dadosApi,
       regioes: regioesAtualizadas,
+      alertas: alertasAtivos,
+      total_alertas_ativos: alertasAtivos.length,
     };
   }, [
     dadosApi,
@@ -1034,12 +1045,14 @@ export default function MapaSaoPaulo3D({
         </div>
       )}
 
-      {/* Faixa de Alertas Ativos */}
+      {/* Faixa de Alertas Ativos (a partir de 5 HydroSavers críticos na região) */}
       {dadosApiSincronizados?.alertas?.length > 0 && (
-        <div className="sp3d-alert-banner">
+        <div className="sp3d-alert-banner" role="alert">
           <AlertTriangle size={18} />
           <span>
-            <strong>{dadosApiSincronizados.total_alertas_ativos} alerta(s) de distribuição:</strong>{" "}
+            <strong>
+              {dadosApiSincronizados.total_alertas_ativos} alerta(s) crítico(s) de distribuição:
+            </strong>{" "}
             {dadosApiSincronizados.alertas.map((a) => a.mensagem).join(" | ")}
           </span>
         </div>
@@ -1163,8 +1176,10 @@ export default function MapaSaoPaulo3D({
                               textAnchor="middle"
                               className="sp3d-region-sublabel"
                             >
-                              {regiao.casas_sem_agua > 0
-                                ? `${regiao.casas_sem_agua} alerta(s)`
+                              {regiao.casas_sem_agua >= LIMIAR_ALERTA_ZONA_DISPOSITIVOS
+                                ? `${regiao.casas_sem_agua} crítico(s) • ALERTA`
+                                : regiao.casas_sem_agua > 0
+                                ? `${regiao.casas_sem_agua}/${LIMIAR_ALERTA_ZONA_DISPOSITIVOS} crítico(s)`
                                 : `${regiao.total_casas_monitoradas} ponto(s)`}
                             </text>
                           )}
@@ -1452,7 +1467,8 @@ export default function MapaSaoPaulo3D({
                 <i className="dot-muted" /> Sem sinal MQTT
               </span>
               <span>
-                <i className="dot-pink" /> Nível crítico
+                <i className="dot-pink" /> Nível crítico (alerta regional ≥{" "}
+                {LIMIAR_ALERTA_ZONA_DISPOSITIVOS})
               </span>
             </div>
           </div>
@@ -1512,8 +1528,16 @@ export default function MapaSaoPaulo3D({
                 <strong>{infoAtual.total_casas_monitoradas}</strong>
               </div>
               <div className="sp3d-metric-box">
-                <span>Nível Crítico / Sem Água</span>
-                <strong className={infoAtual.casas_sem_agua > 0 ? "text-pink" : "text-aqua"}>
+                <span>
+                  Nível Crítico (alerta ≥ {LIMIAR_ALERTA_ZONA_DISPOSITIVOS})
+                </span>
+                <strong
+                  className={
+                    infoAtual.casas_sem_agua >= LIMIAR_ALERTA_ZONA_DISPOSITIVOS
+                      ? "text-pink"
+                      : "text-aqua"
+                  }
+                >
                   {infoAtual.casas_sem_agua}
                 </strong>
               </div>

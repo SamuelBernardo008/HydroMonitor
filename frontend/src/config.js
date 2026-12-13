@@ -20,6 +20,9 @@ export const PROFUNDIDADE_MIN_CM = 10;
 export const PROFUNDIDADE_MAX_CM = 380;
 export const LIMIAR_TAMPA_LUZ = 200;
 
+// Quantidade mínima de HydroSavers com nível baixo/crítico para deixar a zona vermelha no mapa.
+export const LIMIAR_ALERTA_ZONA_DISPOSITIVOS = 5;
+
 // Intervalos de consulta HTTP (milissegundos).
 export const HISTORICO_INTERVALO_MS = 2000;
 export const MAPA_INTERVALO_MS = 5000;

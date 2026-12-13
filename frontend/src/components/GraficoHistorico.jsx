@@ -22,11 +22,14 @@ const CHART_PALETTES = {
     ticks: "#cfe6ff",
     grid: "rgba(150, 215, 255, 0.16)",
     blindPointFill: "#041c48",
-    blindPointBorder: "rgba(244, 114, 182, 0.85)",
-    blindLine: "rgba(244, 114, 182, 0.65)",
-    zoneBand: "rgba(244, 114, 182, 0.08)",
-    zoneLine: "rgba(244, 114, 182, 0.45)",
-    zoneLabel: "rgba(251, 207, 232, 0.78)",
+    blindPointBorder: "rgba(244, 114, 182, 0.92)",
+    blindPulse: "rgba(244, 114, 182, 0.45)",
+    blindLine: "rgba(244, 114, 182, 0.72)",
+    zoneBand: "rgba(244, 114, 182, 0.10)",
+    zoneLine: "rgba(244, 114, 182, 0.78)",
+    zoneBadgeBg: "rgba(244, 114, 182, 0.16)",
+    zoneBadgeBorder: "rgba(244, 114, 182, 0.55)",
+    zoneBadgeText: "#fbcfe8",
     tooltipBg: "rgba(3, 20, 56, 0.94)",
     tooltipBorder: "rgba(0, 245, 212, 0.42)",
     tooltipTitle: "#ffffff",
@@ -40,11 +43,14 @@ const CHART_PALETTES = {
     ticks: "#94a3b8",
     grid: "rgba(148, 163, 184, 0.14)",
     blindPointFill: "#0b0e14",
-    blindPointBorder: "rgba(244, 114, 182, 0.8)",
-    blindLine: "rgba(244, 114, 182, 0.6)",
-    zoneBand: "rgba(244, 114, 182, 0.07)",
-    zoneLine: "rgba(244, 114, 182, 0.4)",
-    zoneLabel: "rgba(249, 168, 212, 0.78)",
+    blindPointBorder: "rgba(244, 114, 182, 0.88)",
+    blindPulse: "rgba(244, 114, 182, 0.42)",
+    blindLine: "rgba(244, 114, 182, 0.68)",
+    zoneBand: "rgba(244, 114, 182, 0.08)",
+    zoneLine: "rgba(244, 114, 182, 0.72)",
+    zoneBadgeBg: "rgba(244, 114, 182, 0.15)",
+    zoneBadgeBorder: "rgba(244, 114, 182, 0.5)",
+    zoneBadgeText: "#f9a8d4",
     tooltipBg: "rgba(18, 23, 34, 0.96)",
     tooltipBorder: "rgba(56, 189, 248, 0.35)",
     tooltipTitle: "#f1f5f9",
@@ -58,11 +64,14 @@ const CHART_PALETTES = {
     ticks: "#334155",
     grid: "rgba(15, 23, 42, 0.09)",
     blindPointFill: "#ffffff",
-    blindPointBorder: "rgba(219, 39, 119, 0.72)",
-    blindLine: "rgba(219, 39, 119, 0.52)",
-    zoneBand: "rgba(219, 39, 119, 0.06)",
-    zoneLine: "rgba(219, 39, 119, 0.36)",
-    zoneLabel: "rgba(157, 23, 77, 0.72)",
+    blindPointBorder: "rgba(219, 39, 119, 0.82)",
+    blindPulse: "rgba(219, 39, 119, 0.32)",
+    blindLine: "rgba(219, 39, 119, 0.6)",
+    zoneBand: "rgba(219, 39, 119, 0.07)",
+    zoneLine: "rgba(219, 39, 119, 0.65)",
+    zoneBadgeBg: "rgba(219, 39, 119, 0.10)",
+    zoneBadgeBorder: "rgba(219, 39, 119, 0.4)",
+    zoneBadgeText: "#9d174d",
     tooltipBg: "rgba(255, 255, 255, 0.96)",
     tooltipBorder: "#bae6fd",
     tooltipTitle: "#0f172a",
@@ -77,10 +86,13 @@ const CHART_PALETTES = {
     grid: "rgba(255, 255, 255, 0.28)",
     blindPointFill: "#000000",
     blindPointBorder: "#ff75b9",
+    blindPulse: "rgba(255, 117, 185, 0.45)",
     blindLine: "#ff75b9",
-    zoneBand: "rgba(255, 117, 185, 0.12)",
-    zoneLine: "rgba(255, 117, 185, 0.85)",
-    zoneLabel: "#ff75b9",
+    zoneBand: "rgba(255, 117, 185, 0.14)",
+    zoneLine: "#ff75b9",
+    zoneBadgeBg: "#000000",
+    zoneBadgeBorder: "#ff75b9",
+    zoneBadgeText: "#ff75b9",
     tooltipBg: "#000000",
     tooltipBorder: "#00ffff",
     tooltipTitle: "#ffffff",
@@ -94,11 +106,14 @@ const CHART_PALETTES = {
     ticks: "#5c5446",
     grid: "rgba(92, 84, 70, 0.14)",
     blindPointFill: "#f6f1e6",
-    blindPointBorder: "rgba(165, 62, 112, 0.78)",
-    blindLine: "rgba(165, 62, 112, 0.56)",
-    zoneBand: "rgba(165, 62, 112, 0.07)",
-    zoneLine: "rgba(165, 62, 112, 0.38)",
-    zoneLabel: "rgba(131, 49, 89, 0.78)",
+    blindPointBorder: "rgba(165, 62, 112, 0.85)",
+    blindPulse: "rgba(165, 62, 112, 0.34)",
+    blindLine: "rgba(165, 62, 112, 0.62)",
+    zoneBand: "rgba(165, 62, 112, 0.08)",
+    zoneLine: "rgba(165, 62, 112, 0.65)",
+    zoneBadgeBg: "rgba(165, 62, 112, 0.12)",
+    zoneBadgeBorder: "rgba(165, 62, 112, 0.42)",
+    zoneBadgeText: "#833159",
     tooltipBg: "#f6f1e6",
     tooltipBorder: "#cbbda3",
     tooltipTitle: "#2b2720",
@@ -108,6 +123,8 @@ const CHART_PALETTES = {
 
 const zonaCegaPlugin = {
   id: "zonaCegaPlugin",
+
+  // 1. Faixa sombreada fica atrás da linha para não lavar as cores do gráfico
   beforeDatasetsDraw(chart, _args, pluginOptions) {
     const { ctx, chartArea, scales } = chart;
     const yScale = scales?.y;
@@ -120,9 +137,8 @@ const zonaCegaPlugin = {
     const bandTop = Math.max(chartArea.top, Math.min(chartArea.bottom, yLimit));
     const bandBottom = Math.max(chartArea.top, Math.min(chartArea.bottom, yZero));
 
-    ctx.save();
-
     if (bandBottom > bandTop) {
+      ctx.save();
       ctx.fillStyle = pluginOptions.bandColor;
       ctx.fillRect(
         chartArea.left,
@@ -130,24 +146,61 @@ const zonaCegaPlugin = {
         chartArea.right - chartArea.left,
         bandBottom - bandTop
       );
+      ctx.restore();
+    }
+  },
+
+  // 2. Linha tracejada de limite (4 cm) e pulso nos pontos críticos, sem caixa cobrindo o gráfico
+  afterDatasetsDraw(chart, _args, pluginOptions) {
+    const { ctx, chartArea, scales } = chart;
+    const yScale = scales?.y;
+    if (!ctx || !chartArea || !yScale || !pluginOptions?.enabled) return;
+
+    const limiar = pluginOptions.threshold ?? LIMIAR_ZONA_CEGA_CM;
+    const yLimit = yScale.getPixelForValue(limiar);
+    const pulsePhase = pluginOptions.pulsePhase ?? 0;
+    const dashOffset = pluginOptions.dashOffset ?? 0;
+
+    ctx.save();
+
+    // Pulso visual sutil nos pontos que entraram na zona cega (< 4 cm)
+    const meta = chart.getDatasetMeta(0);
+    const valores = chart.data?.datasets?.[0]?.data || [];
+    if (meta?.data?.length && pulsePhase > 0) {
+      meta.data.forEach((pointEl, idx) => {
+        const val = valores[idx];
+        if (!Number.isFinite(val) || val >= limiar) return;
+        const { x, y } = pointEl.getProps(["x", "y"], true);
+        if (
+          x < chartArea.left ||
+          x > chartArea.right ||
+          y < chartArea.top ||
+          y > chartArea.bottom
+        ) {
+          return;
+        }
+        const radius = 4 + pulsePhase * 6.5;
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(x, y, radius, 0, Math.PI * 2);
+        ctx.strokeStyle = pluginOptions.pulseColor;
+        ctx.globalAlpha = Math.max(0, (1 - pulsePhase) * 0.75);
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.restore();
+      });
     }
 
+    // Linha tracejada da Zona Cega (sem rótulo flutuante tampando os pontos)
     if (yLimit >= chartArea.top && yLimit <= chartArea.bottom) {
       ctx.beginPath();
-      ctx.setLineDash([5, 5]);
-      ctx.lineWidth = 1.15;
+      ctx.setLineDash([6, 5]);
+      ctx.lineDashOffset = -dashOffset;
+      ctx.lineWidth = 1.35;
       ctx.strokeStyle = pluginOptions.lineColor;
       ctx.moveTo(chartArea.left, yLimit);
       ctx.lineTo(chartArea.right, yLimit);
       ctx.stroke();
-
-      ctx.setLineDash([]);
-      ctx.font = '600 11px "JetBrains Mono", monospace';
-      ctx.fillStyle = pluginOptions.labelColor;
-      ctx.textAlign = "right";
-      ctx.textBaseline = "alphabetic";
-      const labelY = yLimit - 16 >= chartArea.top ? yLimit - 6 : yLimit + 14;
-      ctx.fillText(`Zona cega (< ${limiar} cm)`, chartArea.right - 8, labelY);
     }
 
     ctx.restore();
@@ -170,7 +223,13 @@ export default function GraficoHistorico({
   const canvasRef = useRef(null);
   const chartRef = useRef(null);
   const paletteRef = useRef(CHART_PALETTES[theme] || CHART_PALETTES.ocean);
-  
+  const contextoAnteriorRef = useRef({
+    periodo: periodoGrafico,
+    deviceId: dispositivoAtivo?.id ?? null,
+    tinhaDados: false,
+  });
+
+  const paletteAtual = CHART_PALETTES[theme] || CHART_PALETTES.ocean;
 
   const listaFiltrada = useMemo(() => {
     const periodo = PERIODOS_GRAFICO.find((p) => p.id === periodoGrafico);
@@ -181,6 +240,11 @@ export default function GraficoHistorico({
       return Number.isFinite(ts) && ts <= agora && agora - ts <= periodo.ms;
     });
   }, [historico, periodoGrafico]);
+
+  const totalZonaCega = useMemo(
+    () => listaFiltrada.filter((row) => obterDistancia(row) < LIMIAR_ZONA_CEGA_CM).length,
+    [listaFiltrada]
+  );
 
   // --- INICIALIZAÇÃO DO GRÁFICO (Chart.js) ---
   useEffect(() => {
@@ -205,7 +269,7 @@ export default function GraficoHistorico({
             label: "Distância (cm)",
             data: [],
             borderColor: palette.border,
-            borderWidth: 2.2,
+            borderWidth: 2.3,
             backgroundColor: (context) => {
               const { ctx, chartArea } = context.chart;
               const p = paletteRef.current;
@@ -253,6 +317,16 @@ export default function GraficoHistorico({
       options: {
         responsive: true,
         maintainAspectRatio: false,
+        animation: {
+          duration: 620,
+          easing: "easeOutQuart",
+        },
+        animations: {
+          y: {
+            duration: 620,
+            easing: "easeOutQuart",
+          },
+        },
         interaction: {
           mode: "nearest",
           intersect: true,
@@ -266,7 +340,9 @@ export default function GraficoHistorico({
             threshold: LIMIAR_ZONA_CEGA_CM,
             bandColor: palette.zoneBand,
             lineColor: palette.zoneLine,
-            labelColor: palette.zoneLabel,
+            pulseColor: palette.blindPulse,
+            dashOffset: 0,
+            pulsePhase: 0,
           },
           tooltip: {
             mode: "nearest",
@@ -314,7 +390,33 @@ export default function GraficoHistorico({
       },
     });
 
+    // Animação contínua leve da linha da zona cega e do pulso nos pontos < 4 cm
+    let rafId = null;
+    let ultimoFrame = 0;
+    const prefersReducedMotion =
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    const animarSobreposicao = (timestamp) => {
+      const chart = chartRef.current;
+      if (chart && !document.hidden && timestamp - ultimoFrame >= 33) {
+        ultimoFrame = timestamp;
+        const pluginOpts = chart.options?.plugins?.zonaCegaPlugin;
+        if (pluginOpts?.enabled) {
+          pluginOpts.dashOffset = (timestamp * 0.018) % 22;
+          pluginOpts.pulsePhase = (timestamp % 2000) / 2000;
+          chart.draw();
+        }
+      }
+      rafId = requestAnimationFrame(animarSobreposicao);
+    };
+
+    if (!prefersReducedMotion) {
+      rafId = requestAnimationFrame(animarSobreposicao);
+    }
+
     return () => {
+      if (rafId) cancelAnimationFrame(rafId);
       if (chartRef.current) {
         chartRef.current.destroy();
         chartRef.current = null;
@@ -322,7 +424,7 @@ export default function GraficoHistorico({
     };
   }, []);
 
-  // Sincroniza dados filtrados + tema + estilo sutil dos pontos < 4 cm.
+  // Sincroniza dados filtrados + tema + estilo dos pontos < 4 cm.
   useEffect(() => {
     const chart = chartRef.current;
     if (!chart?.canvas) return;
@@ -346,21 +448,23 @@ export default function GraficoHistorico({
     dataset.pointBorderColor = valores.map((v) =>
       v < LIMIAR_ZONA_CEGA_CM ? palette.blindPointBorder : palette.pointBorder
     );
-    dataset.pointRadius = valores.map((v) => (v < LIMIAR_ZONA_CEGA_CM ? 3.5 : raioNormal));
+    dataset.pointRadius = valores.map((v) => (v < LIMIAR_ZONA_CEGA_CM ? 3.6 : raioNormal));
     dataset.pointHoverRadius = valores.map((v) => (v < LIMIAR_ZONA_CEGA_CM ? 6.5 : 6));
-    dataset.pointBorderWidth = valores.map((v) => (v < LIMIAR_ZONA_CEGA_CM ? 1.8 : 1.5));
+    dataset.pointBorderWidth = valores.map((v) => (v < LIMIAR_ZONA_CEGA_CM ? 1.9 : 1.5));
 
     chart.options.scales.x.ticks.color = palette.ticks;
     chart.options.scales.x.grid.color = palette.grid;
     chart.options.scales.y.ticks.color = palette.ticks;
     chart.options.scales.y.grid.color = palette.grid;
 
+    const prevPlugin = chart.options.plugins.zonaCegaPlugin || {};
     chart.options.plugins.zonaCegaPlugin = {
+      ...prevPlugin,
       enabled: true,
       threshold: LIMIAR_ZONA_CEGA_CM,
       bandColor: palette.zoneBand,
       lineColor: palette.zoneLine,
-      labelColor: palette.zoneLabel,
+      pulseColor: palette.blindPulse,
     };
 
     chart.options.plugins.tooltip.backgroundColor = palette.tooltipBg;
@@ -368,8 +472,21 @@ export default function GraficoHistorico({
     chart.options.plugins.tooltip.titleColor = palette.tooltipTitle;
     chart.options.plugins.tooltip.bodyColor = palette.tooltipBody;
 
-    chart.update("none");
-  }, [listaFiltrada, theme]);
+    const anterior = contextoAnteriorRef.current;
+    const deviceIdAtual = dispositivoAtivo?.id ?? null;
+    const mudouContexto =
+      anterior.periodo !== periodoGrafico ||
+      anterior.deviceId !== deviceIdAtual ||
+      (!anterior.tinhaDados && valores.length > 0);
+
+    contextoAnteriorRef.current = {
+      periodo: periodoGrafico,
+      deviceId: deviceIdAtual,
+      tinhaDados: valores.length > 0,
+    };
+
+    chart.update(mudouContexto ? undefined : "none");
+  }, [listaFiltrada, theme, periodoGrafico, dispositivoAtivo?.id]);
 
   return (
     <section className="card chart-card">
@@ -426,7 +543,23 @@ export default function GraficoHistorico({
           </span>
           <span className="chart-legend-item">
             <span className="chart-legend-dot blindzone" aria-hidden="true" />
-            Zona cega (&lt; 4 cm)
+            <span>Zona cega (&lt; 4 cm)</span>
+            {totalZonaCega > 0 && (
+              <span
+                style={{
+                  marginLeft: "2px",
+                  padding: "1px 7px",
+                  borderRadius: "999px",
+                  fontSize: "0.7rem",
+                  fontFamily: '"JetBrains Mono", monospace',
+                  background: paletteAtual.zoneBadgeBg,
+                  border: `1px solid ${paletteAtual.zoneBadgeBorder}`,
+                  color: paletteAtual.zoneBadgeText,
+                }}
+              >
+                {totalZonaCega} {totalZonaCega === 1 ? "leitura" : "leituras"}
+              </span>
+            )}
           </span>
         </div>
       </div>
