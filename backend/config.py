@@ -9,6 +9,12 @@ DATA_DIR = os.path.join(BASE_DIR, "data")
 os.makedirs(DATA_DIR, exist_ok=True)
 DB_FILE = os.path.join(DATA_DIR, "hydrosaver.db")
 
+# Banco em nuvem (PostgreSQL no Neon/Supabase). Se vazio, usa SQLite local.
+_raw_db_url = os.environ.get("DATABASE_URL", "").strip()
+if _raw_db_url.startswith("postgres://"):
+    _raw_db_url = "postgresql://" + _raw_db_url[len("postgres://"):]
+DATABASE_URL = _raw_db_url
+
 GITHUB_CLIENT_ID = os.environ.get("GITHUB_CLIENT_ID", "")
 GITHUB_CLIENT_SECRET = os.environ.get("GITHUB_CLIENT_SECRET", "")
 
@@ -38,6 +44,9 @@ LIMIAR_TAMPA_LUZ = 200
 # Limiares para registrar apenas mudanças relevantes/bruscas no banco
 LIMIAR_MUDANCA_DISTANCIA_CM = 1.5
 LIMIAR_MUDANCA_LUZ = 50
+
+# Quantidade mínima de HydroSavers críticos para ativar alerta regional no mapa
+LIMIAR_ALERTA_ZONA_DISPOSITIVOS = int(os.environ.get("LIMIAR_ALERTA_ZONA_DISPOSITIVOS", 5))
 
 # ==========================================
 # ENDPOINTS OFICIAIS SABESP (API V4)

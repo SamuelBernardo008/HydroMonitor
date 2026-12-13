@@ -14,8 +14,10 @@ from config import (
     GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET,
     PROFUNDIDADE_PADRAO_CM, PROFUNDIDADE_MIN_CM, PROFUNDIDADE_MAX_CM,
     MQTT_TOPIC_PREFIX, ZONAS_SP_VALIDAS, COMANDO_ACK_TIMEOUT_S,
+    LIMIAR_ALERTA_ZONA_DISPOSITIVOS,
 )
 from database import (
+    DB_INTEGRITY_ERRORS,
     get_db_connection,
     registrar_comando_enviado,
     obter_comando_por_id,
@@ -150,7 +152,6 @@ def cadastrar_dispositivo():
             "erro": f"Código '{device_id}' não encontrado na base de fábrica. Verifique a etiqueta do aparelho."
         }), 404
 
-    # Reaproveita profundidade já calibrada para este dispositivo físico, se o usuário não informou outra
     if profundidade_informada is None:
         existente = cursor.execute(
             "SELECT profundidade_cm FROM dispositivos WHERE UPPER(device_id) = ? LIMIT 1",
@@ -159,7 +160,6 @@ def cadastrar_dispositivo():
         if existente and existente["profundidade_cm"]:
             profundidade_cm = float(existente["profundidade_cm"])
 
-    # Alterna o foco ativo no Dashboard da mesma conta (sem afetar o mapa)
     cursor.execute(
         "UPDATE dispositivos SET conectado = 0 WHERE usuario_id = ?",
         (usuario_id,),
@@ -321,7 +321,6 @@ def excluir_dispositivo(device_id):
     )
     removidos = cursor.rowcount
 
-    # Remove do mapa apenas se pertencer à mesma conta que está excluindo o aparelho
     cursor.execute(
         "DELETE FROM unidades_sp WHERE usuario_id = ? AND UPPER(device_id) = ?",
         (usuario_id, device_id),
@@ -365,7 +364,7 @@ def register():
         conn.commit()
         conn.close()
         return jsonify({"mensagem": "Usuário cadastrado com sucesso!"}), 201
-    except sqlite3.IntegrityError:
+    except DB_INTEGRITY_ERRORS:
         return jsonify({"erro": "Este e-mail já está cadastrado."}), 409
     except Exception as e:
         return jsonify({"erro": f"Erro ao cadastrar usuário: {str(e)}"}), 500
@@ -794,7 +793,6 @@ def enviar_comando():
 
     topico_destino = f"{MQTT_TOPIC_PREFIX}/{device_id}/comandos"
 
-    # PROFUNDIDADE:<cm> mantém o protocolo legado confirmado via telemetria
     if comando.startswith("PROFUNDIDADE:"):
         info = mqtt_service.mqtt_client_global.publish(topico_destino, payload=comando, qos=1)
         if info.rc != mqtt.MQTT_ERR_SUCCESS:
@@ -806,7 +804,6 @@ def enviar_comando():
             "ack_status": "confirmado_por_telemetria",
         }), 201
 
-    # MUTE e SERVO usam identificador hexadecimal de 32 caracteres para deduplicação e ACK
     comando_id = uuid.uuid4().hex
     payload_mqtt = f"{comando_id}|{comando}"
 
@@ -953,7 +950,6 @@ def cadastrar_unidade_sp():
     conn = get_db_connection(row_factory=sqlite3.Row)
     cursor = conn.cursor()
 
-    # No mapa 3D, cada aparelho físico pode ter apenas 1 localização (CEP) cadastrada por vez
     if verificar_cep_dispositivo_em_outra_conta(cursor, device_id, usuario_id):
         conn.close()
         return jsonify({
@@ -977,7 +973,6 @@ def cadastrar_unidade_sp():
             "erro": f"O dispositivo '{device_id}' não está cadastrado na sua conta. Adicione-o no painel principal antes de vincular um CEP."
         }), 403
 
-    # Atualiza apenas o registro do PRÓPRIO dono, nunca apagando vínculos de terceiros
     cursor.execute(
         "DELETE FROM unidades_sp WHERE UPPER(device_id) = ? AND usuario_id = ?",
         (device_id, usuario_id),
@@ -1025,7 +1020,7 @@ def cadastrar_unidade_sp():
         )
         unidade_id = cursor.lastrowid
         conn.commit()
-    except sqlite3.IntegrityError:
+    except DB_INTEGRITY_ERRORS:
         conn.close()
         return jsonify({
             "erro": f"O dispositivo '{device_id}' já está vinculado a um CEP por outra conta no mapa."
@@ -1211,7 +1206,8 @@ def api_publica_abastecimento():
         sem_agua_list = [u for u in unidades if u["status"] == "SEM_AGUA"]
         casas_sem_agua = len(sem_agua_list)
         bairros_afetados = sorted(list({u["bairro"] for u in sem_agua_list}))
-        status_zona = "ALERTA_DISTRIBUICAO" if casas_sem_agua > 0 else "NORMAL"
+        em_alerta_regional = casas_sem_agua >= LIMIAR_ALERTA_ZONA_DISPOSITIVOS
+        status_zona = "ALERTA_DISTRIBUICAO" if em_alerta_regional else "NORMAL"
 
         regioes.append({
             "zona": zona,
@@ -1222,12 +1218,12 @@ def api_publica_abastecimento():
             "unidades": unidades,
         })
 
-        if casas_sem_agua > 0:
+        if em_alerta_regional:
             alertas.append({
                 "zona": zona,
                 "bairros": bairros_afetados,
                 "casas_afetadas": casas_sem_agua,
-                "mensagem": f"{zona} ({', '.join(bairros_afetados)}): {casas_sem_agua} unidade(s) sem água",
+                "mensagem": f"{zona} ({', '.join(bairros_afetados)}): {casas_sem_agua} de {len(unidades)} HydroSaver(s) com nível baixo/crítico",
             })
 
     sabesp = obter_mananciais_rmsp(forcar_atualizacao=forcar_sabesp)

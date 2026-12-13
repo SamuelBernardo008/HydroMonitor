@@ -1,17 +1,182 @@
-"""Inicialização do SQLite e operações de persistência compartilhadas."""
+"""Inicialização do banco (SQLite local ou PostgreSQL em nuvem) e persistência."""
 import json
+import re
 import sqlite3
 from datetime import datetime
 
+try:
+    import psycopg2
+    import psycopg2.extras
+    HAS_PSYCOPG2 = True
+except ImportError:
+    psycopg2 = None
+    HAS_PSYCOPG2 = False
+
 from config import (
-    DB_FILE, DISTANCIA_CHEIO_CM, PROFUNDIDADE_PADRAO_CM,
+    DB_FILE, DATABASE_URL, DISTANCIA_CHEIO_CM, PROFUNDIDADE_PADRAO_CM,
     LIMIAR_MUDANCA_DISTANCIA_CM, LIMIAR_MUDANCA_LUZ, LIMIAR_TAMPA_LUZ,
     IDS_SISTEMAS_PRINCIPAIS,
 )
 
+USAR_POSTGRES = bool(DATABASE_URL)
+
+DB_INTEGRITY_ERRORS = (
+    (sqlite3.IntegrityError, psycopg2.IntegrityError)
+    if HAS_PSYCOPG2
+    else (sqlite3.IntegrityError,)
+)
+
+_TABELAS_COM_ID = {
+    "leituras",
+    "dispositivos",
+    "comandos",
+    "usuarios",
+    "codigos_recuperacao",
+    "unidades_sp",
+}
+
+
+class _PgRow(dict):
+    """Linha compatível tanto com acesso por nome (`row['id']`) quanto índice (`row[0]`)."""
+
+    def __getitem__(self, key):
+        if isinstance(key, int):
+            return list(self.values())[key]
+        return super().__getitem__(key)
+
+
+def _converter_placeholders_pg(sql: str) -> str:
+    """Converte placeholders `?` do SQLite para `%s` do PostgreSQL fora de aspas."""
+    out = []
+    em_aspas = False
+    i = 0
+    n = len(sql)
+    while i < n:
+        ch = sql[i]
+        if ch == "'":
+            out.append(ch)
+            if em_aspas and i + 1 < n and sql[i + 1] == "'":
+                out.append("'")
+                i += 2
+                continue
+            em_aspas = not em_aspas
+        elif ch == "?" and not em_aspas:
+            out.append("%s")
+        else:
+            out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _adaptar_sql_pg(sql: str) -> tuple[str, bool]:
+    """Adapta sintaxe SQLite pontual para PostgreSQL e indica se retorna `id`."""
+    texto = sql.strip()
+    if texto.upper().startswith("PRAGMA"):
+        return "", False
+
+    retorna_id = False
+
+    if re.match(r"^INSERT\s+OR\s+IGNORE\s+INTO\s+", texto, flags=re.IGNORECASE):
+        texto = re.sub(
+            r"^INSERT\s+OR\s+IGNORE\s+INTO\s+",
+            "INSERT INTO ",
+            texto,
+            count=1,
+            flags=re.IGNORECASE,
+        )
+        if "ON CONFLICT" not in texto.upper():
+            texto = f"{texto.rstrip(';')} ON CONFLICT DO NOTHING"
+    elif re.match(r"^INSERT\s+OR\s+REPLACE\s+INTO\s+cache_mananciais\b", texto, flags=re.IGNORECASE):
+        texto = re.sub(
+            r"^INSERT\s+OR\s+REPLACE\s+INTO\s+",
+            "INSERT INTO ",
+            texto,
+            count=1,
+            flags=re.IGNORECASE,
+        )
+        texto = (
+            f"{texto.rstrip(';')} ON CONFLICT (id) DO UPDATE SET "
+            "data_referencia = EXCLUDED.data_referencia, "
+            "atualizado_em = EXCLUDED.atualizado_em, "
+            "sistemas_json = EXCLUDED.sistemas_json"
+        )
+    else:
+        match_insert = re.match(r"^INSERT\s+INTO\s+([a-zA-Z0-9_]+)", texto, flags=re.IGNORECASE)
+        if match_insert and "RETURNING" not in texto.upper():
+            tabela = match_insert.group(1).lower()
+            if tabela in _TABELAS_COM_ID:
+                texto = f"{texto.rstrip(';')} RETURNING id"
+                retorna_id = True
+
+    return _converter_placeholders_pg(texto), retorna_id
+
+
+class _PgCursorWrapper:
+    def __init__(self, raw_cursor):
+        self._cur = raw_cursor
+        self.lastrowid = None
+
+    @property
+    def rowcount(self):
+        return self._cur.rowcount
+
+    def execute(self, sql: str, params=()):
+        adaptado, retorna_id = _adaptar_sql_pg(sql)
+        if not adaptado:
+            self.lastrowid = None
+            return self
+        self._cur.execute(adaptado, params or ())
+        if retorna_id:
+            row = self._cur.fetchone()
+            self.lastrowid = row["id"] if row else None
+        else:
+            self.lastrowid = None
+        return self
+
+    def executemany(self, sql: str, seq_of_params):
+        adaptado, _ = _adaptar_sql_pg(sql)
+        if not adaptado:
+            return self
+        self._cur.executemany(adaptado, seq_of_params)
+        return self
+
+    def fetchone(self):
+        row = self._cur.fetchone()
+        return _PgRow(row) if row is not None else None
+
+    def fetchall(self):
+        return [_PgRow(r) for r in self._cur.fetchall()]
+
+
+class _PgConnectionWrapper:
+    def __init__(self, raw_conn):
+        self._conn = raw_conn
+
+    def cursor(self):
+        return _PgCursorWrapper(
+            self._conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+        )
+
+    def execute(self, sql: str, params=()):
+        cur = self.cursor()
+        cur.execute(sql, params)
+        return cur
+
+    def commit(self):
+        self._conn.commit()
+
+    def close(self):
+        self._conn.close()
+
 
 def get_db_connection(row_factory=None):
-    """Abre conexão SQLite configurada para acesso concorrente entre Flask e MQTT."""
+    """Abre conexão com PostgreSQL (se `DATABASE_URL` existir) ou SQLite local."""
+    if USAR_POSTGRES:
+        if not HAS_PSYCOPG2:
+            raise RuntimeError("DATABASE_URL definida, mas psycopg2-binary não está instalado.")
+        raw_conn = psycopg2.connect(DATABASE_URL)
+        return _PgConnectionWrapper(raw_conn)
+
     conn = sqlite3.connect(DB_FILE, timeout=15.0)
     if row_factory is not None:
         conn.row_factory = row_factory
@@ -19,7 +184,161 @@ def get_db_connection(row_factory=None):
     return conn
 
 
+def _init_db_postgres():
+    conn = get_db_connection()
+    cursor = conn.cursor()
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS leituras (
+            id SERIAL PRIMARY KEY,
+            device_id TEXT DEFAULT 'HS-001',
+            timestamp TEXT,
+            distancia_cm DOUBLE PRECISION,
+            luz INTEGER,
+            nivel INTEGER,
+            alarme_silenciado INTEGER,
+            modo_manual INTEGER,
+            servo_angulo INTEGER
+        )
+    """)
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS dispositivos_fabrica (
+            device_id TEXT PRIMARY KEY,
+            modelo TEXT NOT NULL,
+            lote TEXT NOT NULL,
+            fabricado_em TEXT
+        )
+    """)
+
+    agora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    lote_fabrica = [
+        ("HS-001", "HydroSaver v1 (Protótipo Físico)", "LOTE-2026-01", agora),
+    ] + [
+        (f"HS-{i:03d}", "HydroSaver v1 (Simulação Wokwi)", "LOTE-2026-02", agora)
+        for i in range(2, 11)
+    ]
+    cursor.executemany(
+        """
+        INSERT INTO dispositivos_fabrica (device_id, modelo, lote, fabricado_em)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT (device_id) DO NOTHING
+        """,
+        lote_fabrica,
+    )
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS dispositivos (
+            id SERIAL PRIMARY KEY,
+            usuario_id INTEGER NOT NULL,
+            device_id TEXT NOT NULL,
+            apelido TEXT NOT NULL,
+            profundidade_cm DOUBLE PRECISION DEFAULT 28.0,
+            conectado INTEGER DEFAULT 1,
+            criado_em TEXT,
+            UNIQUE(usuario_id, device_id)
+        )
+    """)
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS comandos (
+            id SERIAL PRIMARY KEY,
+            device_id TEXT,
+            comando TEXT,
+            comando_id TEXT,
+            executado INTEGER DEFAULT 0,
+            status TEXT DEFAULT 'pendente',
+            criado_em TEXT,
+            respondido_em TEXT
+        )
+    """)
+
+    cursor.execute("""
+        CREATE INDEX IF NOT EXISTS idx_comandos_comando_id
+        ON comandos (comando_id)
+    """)
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS usuarios (
+            id SERIAL PRIMARY KEY,
+            nome TEXT NOT NULL,
+            email TEXT NOT NULL UNIQUE,
+            senha_hash TEXT NOT NULL,
+            foto_url TEXT,
+            criado_em TEXT
+        )
+    """)
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS codigos_recuperacao (
+            id SERIAL PRIMARY KEY,
+            email TEXT NOT NULL,
+            codigo TEXT NOT NULL,
+            expira_em TEXT NOT NULL,
+            usado INTEGER DEFAULT 0
+        )
+    """)
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS unidades_sp (
+            id SERIAL PRIMARY KEY,
+            usuario_id INTEGER,
+            device_id TEXT,
+            tipo_imovel TEXT DEFAULT 'Residencial',
+            cep TEXT NOT NULL,
+            logradouro TEXT,
+            bairro TEXT NOT NULL,
+            zona TEXT NOT NULL,
+            nivel_percentual INTEGER,
+            status TEXT DEFAULT 'AGUARDANDO_DADOS',
+            atualizado_em TEXT
+        )
+    """)
+
+    cursor.execute("DROP INDEX IF EXISTS idx_dispositivos_device_unico")
+    cursor.execute("UPDATE dispositivos SET device_id = UPPER(TRIM(device_id))")
+    cursor.execute(
+        "UPDATE unidades_sp SET device_id = UPPER(TRIM(device_id)) WHERE device_id IS NOT NULL"
+    )
+    cursor.execute(
+        "DELETE FROM dispositivos WHERE usuario_id NOT IN (SELECT id FROM usuarios)"
+    )
+    cursor.execute("""
+        DELETE FROM unidades_sp
+        WHERE usuario_id IS NULL
+           OR device_id IS NULL
+           OR TRIM(device_id) = ''
+           OR cep IS NULL
+           OR TRIM(cep) = ''
+           OR NOT EXISTS (
+               SELECT 1 FROM dispositivos d
+               WHERE d.usuario_id = unidades_sp.usuario_id
+                 AND UPPER(d.device_id) = UPPER(unidades_sp.device_id)
+           )
+    """)
+    cursor.execute("""
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_unidades_sp_device_unico
+        ON unidades_sp (UPPER(device_id))
+    """)
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS cache_mananciais (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            data_referencia TEXT,
+            atualizado_em TEXT,
+            sistemas_json TEXT NOT NULL
+        )
+    """)
+
+    conn.commit()
+    conn.close()
+
+
 def init_db():
+    if USAR_POSTGRES:
+        _init_db_postgres()
+        return
+
     conn = get_db_connection()
     conn.execute("PRAGMA journal_mode = WAL")
     conn.execute("PRAGMA synchronous = NORMAL")
@@ -162,21 +481,17 @@ def init_db():
     if "tipo_imovel" not in colunas_unidades:
         cursor.execute("ALTER TABLE unidades_sp ADD COLUMN tipo_imovel TEXT DEFAULT 'Residencial'")
 
-    # Remove o índice único 1:1 da tabela dispositivos para restaurar o modelo 1:N entre contas
     cursor.execute("DROP INDEX IF EXISTS idx_dispositivos_device_unico")
 
-    # Normaliza device_id em caixa alta e sem espaços nas duas tabelas
     cursor.execute("UPDATE dispositivos SET device_id = UPPER(TRIM(device_id))")
     cursor.execute(
         "UPDATE unidades_sp SET device_id = UPPER(TRIM(device_id)) WHERE device_id IS NOT NULL"
     )
 
-    # Remove vínculos órfãos de usuários inexistentes
     cursor.execute(
         "DELETE FROM dispositivos WHERE usuario_id NOT IN (SELECT id FROM usuarios)"
     )
 
-    # Garante apenas 1 vínculo por (usuario_id, device_id) em dispositivos (1:N)
     cursor.execute("""
         DELETE FROM dispositivos
         WHERE id NOT IN (
@@ -186,7 +501,6 @@ def init_db():
         )
     """)
 
-    # Preserva todas as unidades vinculadas a dispositivos cadastrados na conta do proprietário
     cursor.execute("""
         DELETE FROM unidades_sp
         WHERE usuario_id IS NULL
@@ -210,7 +524,6 @@ def init_db():
         )
     """)
 
-    # No mapa (unidades_sp), cada dispositivo físico ocupa apenas 1 endereço/CEP por vez
     cursor.execute("""
         CREATE UNIQUE INDEX IF NOT EXISTS idx_unidades_sp_device_unico
         ON unidades_sp (UPPER(device_id))
