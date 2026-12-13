@@ -23,7 +23,12 @@ import {
 } from "lucide-react";
 import "./MapaSaoPaulo3D.css";
 
-import { API_URL, MAPA_INTERVALO_MS } from "../config";
+import {
+  API_URL,
+  MAPA_INTERVALO_MS,
+  DISTANCIA_CHEIO_CM,
+  PROFUNDIDADE_PADRAO_CM,
+} from "../config";
 
 const ZONAS_GEOMETRIA = [
   {
@@ -111,6 +116,27 @@ const TIPOS_IMOVEL = [
 const LIMITE_AGRUPAMENTO_BAIRRO = 5;
 const MAX_MARCADORES_VISIVEIS = 8;
 const INTERVALO_DUPLO_TOQUE_MS = 450;
+
+function calcularPercentualFallback(
+  distanciaCm,
+  nivel,
+  profundidade = PROFUNDIDADE_PADRAO_CM
+) {
+  const dist = Number(distanciaCm);
+  const vazio = Number(profundidade);
+  if (
+    !Number.isFinite(dist) ||
+    dist <= 0 ||
+    nivel === 0 ||
+    !Number.isFinite(vazio) ||
+    vazio <= DISTANCIA_CHEIO_CM
+  ) {
+    return 0;
+  }
+
+  const bruto = ((vazio - dist) / (vazio - DISTANCIA_CHEIO_CM)) * 100;
+  return Math.round(Math.min(100, Math.max(0, bruto)));
+}
 
 function obterTokenSessao(usuario) {
   if (usuario?.token) return usuario.token;
@@ -383,7 +409,15 @@ function projetarRegiaoAmpliada(geo, grupos) {
   };
 }
 
-export default function MapaSaoPaulo3D({ usuario, onVoltar }) {
+export default function MapaSaoPaulo3D({
+  usuario,
+  telemetria,
+  dispositivoAtivo,
+  dispositivos = [],
+  mqttConectado = false,
+  calcularPercentual,
+  onVoltar,
+}) {
   const [aba, setAba] = useState("mapa"); // "mapa" | "cadastro" | "api"
   const [dadosApi, setDadosApi] = useState(null);
   const [dadosPublicosPreview, setDadosPublicosPreview] = useState(null);
@@ -694,13 +728,112 @@ export default function MapaSaoPaulo3D({ usuario, onVoltar }) {
     setTimeout(() => setCopiado(false), 2000);
   }
 
+  // Sincroniza os dados da API com a telemetria ao vivo e a profundidade configurada no dispositivo
+  const dadosApiSincronizados = useMemo(() => {
+    if (!dadosApi) return null;
+
+    const calcFn =
+      typeof calcularPercentual === "function"
+        ? calcularPercentual
+        : calcularPercentualFallback;
+
+    const regioesAtualizadas = (dadosApi.regioes || []).map((regiao) => {
+      const unidadesAtualizadas = (regiao.unidades || []).map((u) => {
+        const devicePareado =
+          (u.device_id && dispositivoAtivo?.id === u.device_id
+            ? dispositivoAtivo
+            : null) ||
+          (u.device_id ? dispositivos.find((d) => d.id === u.device_id) : null) ||
+          (u.device_id
+            ? dispositivosConta.find((d) => d.id === u.device_id)
+            : null);
+
+        const profundidade =
+          devicePareado?.profundidade ?? u.profundidade ?? PROFUNDIDADE_PADRAO_CM;
+
+        const correspondeTelemetria =
+          Boolean(telemetria) &&
+          Boolean(u.device_id) &&
+          (telemetria.device_id === u.device_id ||
+            (!telemetria.device_id && dispositivoAtivo?.id === u.device_id));
+
+        if (correspondeTelemetria) {
+          const leituraValida = telemetria.sensor_valido !== false;
+          const nivelNum = Number(telemetria.nivel);
+          const percentualAoVivo = leituraValida
+            ? calcFn(telemetria.distancia_cm, nivelNum, profundidade)
+            : null;
+          const semAguaAoVivo = leituraValida && nivelNum === 3;
+
+          return {
+            ...u,
+            nivel_percentual: percentualAoVivo,
+            status: semAguaAoVivo ? "SEM_AGUA" : "NORMAL",
+            mqtt_online: Boolean(mqttConectado || telemetria),
+            atualizado_em:
+              telemetria.timestamp ||
+              telemetria.atualizado_em ||
+              "Agora (ao vivo)",
+          };
+        }
+
+        // Caso ainda não haja pacote MQTT novo no navegador, mas a API tenha retornado
+        // distância e nível brutos, recalcula usando a profundidade atual do dispositivo
+        if (
+          devicePareado?.profundidade !== undefined &&
+          u.distancia_cm !== null &&
+          u.distancia_cm !== undefined &&
+          u.nivel !== null &&
+          u.nivel !== undefined
+        ) {
+          const percentualRecalculado = calcFn(
+            u.distancia_cm,
+            Number(u.nivel),
+            profundidade
+          );
+          return {
+            ...u,
+            nivel_percentual: percentualRecalculado,
+          };
+        }
+
+        return u;
+      });
+
+      const casasSemAgua = unidadesAtualizadas.filter(
+        (u) => u.status === "SEM_AGUA"
+      ).length;
+
+      return {
+        ...regiao,
+        unidades: unidadesAtualizadas,
+        total_casas_monitoradas: unidadesAtualizadas.length,
+        casas_sem_agua: casasSemAgua,
+        status: casasSemAgua > 0 ? "ALERTA_DISTRIBUICAO" : "NORMAL",
+      };
+    });
+
+    return {
+      ...dadosApi,
+      regioes: regioesAtualizadas,
+    };
+  }, [
+    dadosApi,
+    telemetria,
+    dispositivoAtivo,
+    dispositivos,
+    dispositivosConta,
+    mqttConectado,
+    calcularPercentual,
+  ]);
+
   const regioesMap = useMemo(() => {
     const map = {};
-    (dadosApi?.regioes || []).forEach((r) => {
+    (dadosApiSincronizados?.regioes || []).forEach((r) => {
       map[r.zona] = r;
     });
     return map;
-  }, [dadosApi]);
+  }, [dadosApiSincronizados]);
 
   const infoAtual = regioesMap[zonaSelecionada] || {
     zona: zonaSelecionada,
@@ -841,19 +974,19 @@ export default function MapaSaoPaulo3D({ usuario, onVoltar }) {
       </div>
 
       {/* Faixa de Mananciais RMSP (Dados Reais Sabesp) */}
-      {dadosApi && (
+      {dadosApiSincronizados && (
         <div className="sp3d-mananciais-strip">
           <span className="sp3d-manancial-tag">
             <Droplets size={14} />
             Mananciais RMSP (Sabesp
-            {dadosApi.mananciais_meta?.data_referencia
-              ? ` • ${dadosApi.mananciais_meta.data_referencia.split("-").reverse().join("/")}`
+            {dadosApiSincronizados.mananciais_meta?.data_referencia
+              ? ` • ${dadosApiSincronizados.mananciais_meta.data_referencia.split("-").reverse().join("/")}`
               : ""}
             ):
           </span>
 
-          {dadosApi.mananciais?.length > 0 ? (
-            dadosApi.mananciais.map((m) => (
+          {dadosApiSincronizados.mananciais?.length > 0 ? (
+            dadosApiSincronizados.mananciais.map((m) => (
               <span
                 key={m.nome}
                 className="sp3d-manancial-pill"
@@ -882,7 +1015,8 @@ export default function MapaSaoPaulo3D({ usuario, onVoltar }) {
             ))
           ) : (
             <span className="sp3d-empty">
-              {dadosApi.mananciais_meta?.erro || "Boletim da Sabesp indisponível no momento."}
+              {dadosApiSincronizados.mananciais_meta?.erro ||
+                "Boletim da Sabesp indisponível no momento."}
             </span>
           )}
 
@@ -901,12 +1035,12 @@ export default function MapaSaoPaulo3D({ usuario, onVoltar }) {
       )}
 
       {/* Faixa de Alertas Ativos */}
-      {dadosApi?.alertas?.length > 0 && (
+      {dadosApiSincronizados?.alertas?.length > 0 && (
         <div className="sp3d-alert-banner">
           <AlertTriangle size={18} />
           <span>
-            <strong>{dadosApi.total_alertas_ativos} alerta(s) de distribuição:</strong>{" "}
-            {dadosApi.alertas.map((a) => a.mensagem).join(" | ")}
+            <strong>{dadosApiSincronizados.total_alertas_ativos} alerta(s) de distribuição:</strong>{" "}
+            {dadosApiSincronizados.alertas.map((a) => a.mensagem).join(" | ")}
           </span>
         </div>
       )}

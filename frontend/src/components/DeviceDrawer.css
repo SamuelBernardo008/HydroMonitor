@@ -1001,3 +1001,209 @@
   border-color: var(--danger-border);
   color: var(--danger-text);
 }
+
+/* =========================================================
+   CORNER CONCENTRICITY + ANIMAÇÕES LIQUID GLASS (DRAWER)
+   ========================================================= */
+.device-drawer {
+  --radius-drawer: 36px;
+  --pad-drawer: 16px;
+  --radius-drawer-l1: calc(var(--radius-drawer) - var(--pad-drawer)); /* 20px */
+  --pad-drawer-l1: 10px;
+  --radius-drawer-l2: calc(var(--radius-drawer-l1) - var(--pad-drawer-l1)); /* 10px */
+  --pad-drawer-l2: 4px;
+  --radius-drawer-l3: calc(var(--radius-drawer-l2) - var(--pad-drawer-l2)); /* 6px */
+
+  border-radius: 0 var(--radius-drawer) var(--radius-drawer) 0;
+  padding: var(--pad-drawer);
+  transition: transform 0.36s var(--ease-liquid, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+/* Nível 1: Cartões diretamente encostados ao padding da gaveta */
+.device-item,
+.device-form,
+.device-empty,
+.btn-pair-expand {
+  border-radius: var(--radius-drawer-l1);
+}
+
+.device-item,
+.device-form {
+  padding: var(--pad-drawer-l1);
+}
+
+/* Nível 2: Elementos dentro de .device-item e .device-form */
+.device-icon,
+.device-form input,
+.depth-display-row,
+.calibration-feedback,
+.calibration-hw-status {
+  border-radius: var(--radius-drawer-l2);
+}
+
+.depth-display-row {
+  padding: 6px 8px;
+}
+
+/* Nível 3: Botões compactos dentro de .depth-display-row */
+.depth-edit-btn,
+.depth-inline-action {
+  border-radius: var(--radius-drawer-l3);
+}
+
+/* 1. Cascata suave das secções ao abrir a gaveta */
+.device-drawer .drawer-header,
+.device-drawer .drawer-section {
+  opacity: 0;
+  translate: -14px 0;
+  transition:
+    opacity 0.32s var(--ease-liquid, cubic-bezier(0.22, 1, 0.36, 1)),
+    translate 0.36s var(--ease-liquid, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.device-drawer.open .drawer-header,
+.device-drawer.open .drawer-section {
+  opacity: 1;
+  translate: 0 0;
+}
+
+.device-drawer.open .drawer-header { transition-delay: 0.05s; }
+.device-drawer.open .drawer-section:nth-of-type(1) { transition-delay: 0.1s; }
+.device-drawer.open .drawer-section:nth-of-type(2) { transition-delay: 0.15s; }
+.device-drawer.open .drawer-section:nth-of-type(3) { transition-delay: 0.2s; }
+.device-drawer.open .drawer-section:nth-of-type(4) { transition-delay: 0.25s; }
+.device-drawer.open .drawer-section:nth-of-type(5) { transition-delay: 0.3s; }
+
+/* 2. Microinterações nos botões, ícones e cartões de dispositivos */
+.btn-drawer-close svg {
+  transition: transform 0.28s var(--ease-spring, cubic-bezier(0.34, 1.56, 0.64, 1));
+}
+
+.btn-drawer-close:hover svg {
+  transform: rotate(90deg);
+}
+
+.device-item {
+  position: relative;
+  overflow: hidden;
+  transition:
+    transform 0.24s var(--ease-liquid, cubic-bezier(0.22, 1, 0.36, 1)),
+    border-color 0.24s ease,
+    box-shadow 0.24s ease,
+    background-color 0.24s ease;
+}
+
+.device-item:hover {
+  transform: translateY(-2px);
+  border-color: color-mix(in srgb, var(--accent-primary, #00f5d4) 55%, transparent);
+}
+
+.device-icon {
+  transition: transform 0.28s var(--ease-spring, cubic-bezier(0.34, 1.56, 0.64, 1));
+}
+
+.device-item:hover .device-icon {
+  transform: scale(1.07) rotate(-4deg);
+}
+
+@keyframes hsDrawerLivePulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(0, 245, 212, 0.38);
+  }
+  50% {
+    box-shadow: 0 0 0 6px rgba(0, 245, 212, 0);
+  }
+}
+
+.device-item.active .device-icon {
+  animation: hsDrawerLivePulse 2.8s ease-out infinite;
+}
+
+/* Reflexo líquido no botão principal de adicionar/parear */
+.btn-device-add {
+  position: relative;
+  overflow: hidden;
+}
+
+.btn-device-add::after {
+  content: "";
+  position: absolute;
+  top: -20%;
+  bottom: -20%;
+  left: 0;
+  width: 45%;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(255, 255, 255, 0.38),
+    transparent
+  );
+  transform: translateX(-165%) skewX(-22deg);
+  transition: transform 0.62s var(--ease-liquid, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.btn-device-add:hover::after {
+  transform: translateX(340%) skewX(-22deg);
+}
+
+@keyframes hsFeedbackIn {
+  from {
+    opacity: 0;
+    translate: 0 6px;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+.calibration-feedback {
+  animation: hsFeedbackIn 0.28s var(--ease-liquid, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+
+/* Ajustes nos temas isolados e alto contraste */
+[data-theme="dark"] .device-item.active .device-icon,
+[data-theme="light"] .device-item.active .device-icon,
+[data-theme="comfort"] .device-item.active .device-icon,
+[data-theme="contrast"] .device-item.active .device-icon {
+  animation: none;
+}
+
+[data-theme="contrast"] .btn-device-add::after {
+  display: none;
+}
+
+@media (max-width: 540px) {
+  .device-drawer {
+    --radius-drawer: 28px;
+    --pad-drawer: 12px;
+    --pad-drawer-l1: 8px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .device-drawer,
+  .device-drawer .drawer-header,
+  .device-drawer .drawer-section,
+  .device-item,
+  .device-icon,
+  .btn-drawer-close svg {
+    transition: none !important;
+  }
+
+  .device-drawer .drawer-header,
+  .device-drawer .drawer-section {
+    opacity: 1;
+    translate: 0 0;
+  }
+
+  .device-item.active .device-icon,
+  .calibration-feedback {
+    animation: none !important;
+  }
+
+  .btn-device-add::after {
+    display: none;
+  }
+}

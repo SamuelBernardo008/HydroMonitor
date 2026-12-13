@@ -1,5 +1,46 @@
+import { useEffect, useState } from "react";
 import { LIMIAR_TAMPA_LUZ, HISTORICO_INTERVALO_MS } from "../config";
-import { Bell, BellOff, BarChart3, Clock, RefreshCw, Ruler, Sun, ShieldCheck, Gauge, Hand } from "lucide-react";
+import {
+  AlertCircle,
+  AlertTriangle,
+  BarChart3,
+  Bell,
+  BellOff,
+  CheckCircle2,
+  Clock,
+  Droplets,
+  Gauge,
+  Hand,
+  HelpCircle,
+  Lock,
+  RefreshCw,
+  Ruler,
+  ShieldCheck,
+  Sun,
+  X,
+  XCircle,
+} from "lucide-react";
+
+const LIMIAR_ZONA_CEGA_CM = 4;
+
+function obterDistancia(row) {
+  const valor = Number(row?.distancia_cm ?? row?.distancia);
+  return Number.isFinite(valor) ? valor : null;
+}
+
+function obterInfoNivel(nivel) {
+  const codigo = Number(nivel);
+  if (codigo === 1) {
+    return { texto: "Normal", classe: "1", Icon: CheckCircle2 };
+  }
+  if (codigo === 2) {
+    return { texto: "Médio", classe: "2", Icon: AlertCircle };
+  }
+  if (codigo === 3) {
+    return { texto: "Crítico", classe: "3", Icon: XCircle };
+  }
+  return { texto: "Sem leitura", classe: "0", Icon: HelpCircle };
+}
 
 function KpiWaveDecoration({ tone = "accent", id }) {
   const gradId = `kpi-wave-grad-${id}`;
@@ -47,13 +88,37 @@ export default function PainelDados({
   historico,
   registrosRecentesPrimeiro,
 }) {
+  const [registroSelecionado, setRegistroSelecionado] = useState(null);
+
+  useEffect(() => {
+    if (!registroSelecionado) return;
+    function handleEsc(e) {
+      if (e.key === "Escape") {
+        setRegistroSelecionado(null);
+      }
+    }
+    window.addEventListener("keydown", handleEsc);
+    return () => window.removeEventListener("keydown", handleEsc);
+  }, [registroSelecionado]);
+
+  const distanciaModal = registroSelecionado ? obterDistancia(registroSelecionado) : null;
+  const emZonaCegaModal = distanciaModal !== null && distanciaModal < LIMIAR_ZONA_CEGA_CM;
+  const infoNivelModal = registroSelecionado
+    ? obterInfoNivel(registroSelecionado.nivel)
+    : null;
+  const ModalNivelIcon = infoNivelModal?.Icon ?? HelpCircle;
+  const tampaAbertaModal =
+    registroSelecionado && Number(registroSelecionado.luz) > LIMIAR_TAMPA_LUZ;
+
   return (
     <>
       <section className="kpis">
         <div className="card kpi kpi-dist">
           <Ruler size={18} className="kpi-icon" />
           <span>Distância</span>
-          <strong>{telemetria?.sensor_valido ? `${telemetria.distancia_cm} cm` : "-- cm"}</strong>
+          <strong>
+            {telemetria?.sensor_valido ? `${telemetria.distancia_cm} cm` : "-- cm"}
+          </strong>
           <KpiWaveDecoration id="dist" tone="aqua" />
         </div>
         <div className="card kpi kpi-luz">
@@ -62,7 +127,9 @@ export default function PainelDados({
           <strong>{telemetria ? telemetria.luz : "--"}</strong>
           <KpiWaveDecoration id="luz" tone="sky" />
         </div>
-        <div className={`card kpi kpi-alarme ${telemetria?.alarme_silenciado ? "kpi-alert" : ""}`}>
+        <div
+          className={`card kpi kpi-alarme ${telemetria?.alarme_silenciado ? "kpi-alert" : ""}`}
+        >
           {telemetria?.alarme_silenciado ? (
             <BellOff size={18} className="kpi-icon" />
           ) : (
@@ -72,7 +139,10 @@ export default function PainelDados({
           <strong>
             {!telemetria ? "--" : telemetria.alarme_silenciado ? "Silenciado" : "Ativo"}
           </strong>
-          <KpiWaveDecoration id="alarme" tone={telemetria?.nivel === 3 && !telemetria?.alarme_silenciado ? "danger" : "pink"} />
+          <KpiWaveDecoration
+            id="alarme"
+            tone={telemetria?.nivel === 3 && !telemetria?.alarme_silenciado ? "danger" : "pink"}
+          />
         </div>
         <div className="card kpi kpi-manual">
           <Hand size={18} className="kpi-icon" />
@@ -92,12 +162,36 @@ export default function PainelDados({
       <section className="card ops-card">
         <h2>Como o sistema opera</h2>
         <ul className="ops-list">
-          <li><Clock size={15} className="icon-fixed" /><span>Gravação no banco</span><b>Por mudança</b></li>
-          <li><RefreshCw size={15} className="icon-fixed" /><span>Consulta ao histórico</span><b>{HISTORICO_INTERVALO_MS / 1000} s</b></li>
-          <li><Ruler size={15} className="icon-fixed" /><span>Telemetria MQTT</span><b>1 s</b></li>
-          <li><Sun size={15} className="icon-fixed" /><span>Tampa aberta acima de</span><b>LDR {LIMIAR_TAMPA_LUZ}</b></li>
-          <li><Ruler size={15} className="icon-fixed" /><span>Profundidade da caixa</span><b>{profundidadeAtiva} cm</b></li>
-          <li><BarChart3 size={15} className="icon-fixed" /><span>Capacidade estimada</span><b>{percent == null ? "--%" : `${percent}%`}</b></li>
+          <li>
+            <Clock size={15} className="icon-fixed" />
+            <span>Gravação no banco</span>
+            <b>Por mudança</b>
+          </li>
+          <li>
+            <RefreshCw size={15} className="icon-fixed" />
+            <span>Consulta ao histórico</span>
+            <b>{HISTORICO_INTERVALO_MS / 1000} s</b>
+          </li>
+          <li>
+            <Ruler size={15} className="icon-fixed" />
+            <span>Telemetria MQTT</span>
+            <b>1 s</b>
+          </li>
+          <li>
+            <Sun size={15} className="icon-fixed" />
+            <span>Tampa aberta acima de</span>
+            <b>LDR {LIMIAR_TAMPA_LUZ}</b>
+          </li>
+          <li>
+            <Ruler size={15} className="icon-fixed" />
+            <span>Profundidade da caixa</span>
+            <b>{profundidadeAtiva} cm</b>
+          </li>
+          <li>
+            <BarChart3 size={15} className="icon-fixed" />
+            <span>Capacidade estimada</span>
+            <b>{percent == null ? "--%" : `${percent}%`}</b>
+          </li>
         </ul>
         <p className="ops-rule">
           <ShieldCheck size={16} className="icon-fixed" />
@@ -111,6 +205,9 @@ export default function PainelDados({
       <section className="card table-card">
         <div className="card-table-header">
           <h2>Últimos registros ({historico.length} de 100)</h2>
+          {registrosRecentesPrimeiro.length > 0 && (
+            <span className="table-hint">Clique em um registro para detalhes</span>
+          )}
         </div>
         <div className="table-wrapper">
           <table>
@@ -129,20 +226,164 @@ export default function PainelDados({
                   <td colSpan="5">Nenhuma leitura registrada ainda.</td>
                 </tr>
               ) : (
-                registrosRecentesPrimeiro.map((row, index) => (
-                  <tr key={row.id ?? `${row.timestamp}-${index}`}>
-                    <td>{row.timestamp}</td>
-                    <td>{row.distancia_cm ?? row.distancia} cm</td>
-                    <td>{row.luz}</td>
-                    <td>{row.nivel}</td>
-                    <td>{row.servo_angulo ?? row.servo}°</td>
-                  </tr>
-                ))
+                registrosRecentesPrimeiro.map((row, index) => {
+                  const dist = obterDistancia(row);
+                  const emZonaCega = dist !== null && dist < LIMIAR_ZONA_CEGA_CM;
+                  const infoNivel = obterInfoNivel(row.nivel);
+
+                  return (
+                    <tr
+                      key={row.id ?? `${row.timestamp}-${index}`}
+                      className="table-row-clickable"
+                      tabIndex={0}
+                      onClick={() => setRegistroSelecionado(row)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          setRegistroSelecionado(row);
+                        }
+                      }}
+                    >
+                      <td>{row.timestamp}</td>
+                      <td>
+                        <span
+                          className={`table-dist-cell ${emZonaCega ? "table-dist-warn" : ""}`}
+                          title={
+                            emZonaCega
+                              ? "Abaixo de 4 cm: possível imprecisão do sensor"
+                              : undefined
+                          }
+                        >
+                          {dist !== null ? `${dist} cm` : "-- cm"}
+                          {emZonaCega && <AlertTriangle size={13} aria-hidden="true" />}
+                        </span>
+                      </td>
+                      <td>{row.luz}</td>
+                      <td>
+                        <span className={`table-level-pill table-level-${infoNivel.classe}`}>
+                          {infoNivel.texto}
+                        </span>
+                      </td>
+                      <td>{row.servo_angulo ?? row.servo}°</td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
         </div>
       </section>
+
+      {/* Modal: Detalhes do Registro */}
+      {registroSelecionado && infoNivelModal && (
+        <div
+          className="dashboard-modal-backdrop"
+          onClick={() => setRegistroSelecionado(null)}
+        >
+          <div
+            className="dashboard-modal-card record-modal-card"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="record-detail-modal-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="dashboard-modal-header">
+              <div>
+                <h2 id="record-detail-modal-title">Detalhes do Registro</h2>
+                <p className="record-modal-subtitle">{registroSelecionado.timestamp}</p>
+              </div>
+              <button
+                type="button"
+                className="dashboard-modal-close"
+                onClick={() => setRegistroSelecionado(null)}
+                aria-label="Fechar detalhes do registro"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="record-modal-content">
+              {/* Classificação do nível da água no momento do registro */}
+              <div className={`record-status-banner record-status-${infoNivelModal.classe}`}>
+                <div className="record-status-label">
+                  <Droplets size={17} aria-hidden="true" />
+                  <span>Nível da água</span>
+                </div>
+                <span className={`record-status-pill record-status-pill-${infoNivelModal.classe}`}>
+                  <ModalNivelIcon size={15} aria-hidden="true" />
+                  <strong>{infoNivelModal.texto}</strong>
+                </span>
+              </div>
+
+              {/* Grade de leituras do registro */}
+              <div className="record-metrics-grid">
+                <div className={`record-metric-card ${emZonaCegaModal ? "is-warn" : ""}`}>
+                  <span className="record-metric-label">
+                    <Ruler size={14} aria-hidden="true" />
+                    Distância
+                  </span>
+                  <strong className="record-metric-value">
+                    {distanciaModal !== null ? `${distanciaModal} cm` : "-- cm"}
+                  </strong>
+                  <span className="record-metric-sub">
+                    {emZonaCegaModal ? "Zona cega (< 4 cm)" : "Faixa confiável"}
+                  </span>
+                </div>
+
+                <div className="record-metric-card">
+                  <span className="record-metric-label">
+                    <Gauge size={14} aria-hidden="true" />
+                    Válvula
+                  </span>
+                  <strong className="record-metric-value">
+                    {registroSelecionado.servo_angulo ?? registroSelecionado.servo ?? "--"}°
+                  </strong>
+                  <span className="record-metric-sub">Posição registrada</span>
+                </div>
+
+                <div className="record-metric-card">
+                  <span className="record-metric-label">
+                    <Sun size={14} aria-hidden="true" />
+                    Luminosidade
+                  </span>
+                  <strong className="record-metric-value">
+                    {registroSelecionado.luz ?? "--"}
+                  </strong>
+                  <span className="record-metric-sub">Leitura LDR</span>
+                </div>
+
+                <div className="record-metric-card">
+                  <span className="record-metric-label">
+                    {tampaAbertaModal ? (
+                      <AlertTriangle size={14} aria-hidden="true" />
+                    ) : (
+                      <Lock size={14} aria-hidden="true" />
+                    )}
+                    Tampa
+                  </span>
+                  <strong className="record-metric-value">
+                    {tampaAbertaModal ? "Aberta" : "Fechada"}
+                  </strong>
+                  <span className="record-metric-sub">
+                    {tampaAbertaModal ? "Luz detectada" : "Vedação normal"}
+                  </span>
+                </div>
+              </div>
+
+              {emZonaCegaModal && (
+                <div className="record-blindzone-alert" role="note">
+                  <AlertTriangle size={16} aria-hidden="true" />
+                  <span>
+                    {distanciaModal <= 0
+                      ? "Leitura zerada: o sensor ultrassônico pode ter sofrido falha momentânea ou obstrução."
+                      : "Distância abaixo de 4 cm: leituras muito próximas ao sensor HC-SR04 entram na zona cega e podem apresentar imprecisão."}
+                  </span>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 }

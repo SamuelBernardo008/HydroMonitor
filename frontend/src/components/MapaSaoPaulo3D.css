@@ -1956,3 +1956,292 @@
     width: min(190px, 72vw);
   }
 }
+
+/* =========================================================
+   CORNER CONCENTRICITY + ANIMAÇÕES LIQUID GLASS (MAPA 3D)
+   ========================================================= */
+.sp3d-wrapper {
+  --sp3d-radius: 36px;
+  --sp3d-pad: 14px;
+  --sp3d-radius-md: calc(var(--sp3d-radius) - var(--sp3d-pad)); /* 22px */
+  --sp3d-pad-md: 12px;
+  --sp3d-radius-sm: calc(var(--sp3d-radius-md) - var(--sp3d-pad-md)); /* 10px */
+
+  /* Cartão flutuante 3D (sistema concêntrico independente no palco) */
+  --sp3d-float-radius: 16px;
+  --sp3d-float-pad: 8px;
+  --sp3d-float-inner: calc(var(--sp3d-float-radius) - var(--sp3d-float-pad)); /* 8px */
+
+  padding: var(--sp3d-pad);
+}
+
+/* Nível 1: Painéis encostados ao padding do wrapper */
+.sp3d-stage,
+.sp3d-inspector,
+.sp3d-cep-result {
+  padding: var(--sp3d-pad-md);
+}
+
+/* Nível 2: Cartões, itens e controlos internos */
+.sp3d-metric-box,
+.sp3d-house-item,
+.sp3d-cep-form input,
+.sp3d-select,
+.sp3d-zona-select,
+.sp3d-copy-btn {
+  border-radius: var(--sp3d-radius-sm);
+}
+
+.sp3d-method {
+  border-radius: calc(var(--sp3d-radius-sm) - 3px);
+}
+
+/* Cartão flutuante 3D e controlos de cluster concêntricos */
+.sp3d-float-card {
+  border-radius: var(--sp3d-float-radius);
+  padding: var(--sp3d-float-pad) 11px;
+}
+
+.sp3d-cluster-nav {
+  border-radius: var(--sp3d-float-inner);
+  padding: 3px 5px;
+}
+
+.sp3d-cluster-btns button {
+  border-radius: calc(var(--sp3d-float-inner) - 3px);
+}
+
+/* 1. Entrada coreografada do módulo e troca de abas */
+@keyframes sp3dReveal {
+  from {
+    opacity: 0;
+    translate: 0 16px;
+    scale: 0.988;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+    scale: 1;
+  }
+}
+
+@keyframes sp3dTabSwap {
+  from {
+    opacity: 0;
+    translate: 0 10px;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+@keyframes sp3dFloatCardPop {
+  from {
+    opacity: 0;
+    scale: 0.88;
+  }
+  to {
+    opacity: 1;
+    scale: 1;
+  }
+}
+
+.sp3d-wrapper {
+  animation: sp3dReveal 0.56s var(--ease-liquid, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+
+.sp3d-mananciais-strip {
+  animation: sp3dTabSwap 0.48s var(--ease-liquid, cubic-bezier(0.22, 1, 0.36, 1)) 0.08s both;
+}
+
+.sp3d-grid,
+.sp3d-cep-panel,
+.sp3d-api-panel {
+  animation: sp3dTabSwap 0.38s var(--ease-liquid, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+
+.sp3d-stage {
+  animation: sp3dReveal 0.56s var(--ease-liquid, cubic-bezier(0.22, 1, 0.36, 1)) 0.1s both;
+}
+
+.sp3d-inspector {
+  animation: sp3dReveal 0.56s var(--ease-liquid, cubic-bezier(0.22, 1, 0.36, 1)) 0.16s both;
+}
+
+.sp3d-zoom-view {
+  animation: sp3dTabSwap 0.36s var(--ease-liquid, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+
+.sp3d-float-card {
+  transform-origin: bottom center;
+  animation: sp3dFloatCardPop 0.28s var(--ease-spring, cubic-bezier(0.34, 1.56, 0.64, 1)) both;
+}
+
+.sp3d-cep-result,
+.sp3d-msg {
+  animation: sp3dTabSwap 0.32s var(--ease-liquid, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+
+/* 2. Microinterações nos cartões, lista de casas e botões */
+.sp3d-metric-box {
+  transition:
+    transform 0.24s var(--ease-liquid, cubic-bezier(0.22, 1, 0.36, 1)),
+    border-color 0.24s ease;
+}
+
+.sp3d-metric-box:hover {
+  transform: translateY(-2px);
+  border-color: var(--sp3d-accent);
+}
+
+.sp3d-house-item {
+  transition:
+    transform 0.22s var(--ease-liquid, cubic-bezier(0.22, 1, 0.36, 1)),
+    border-color 0.22s ease,
+    background-color 0.22s ease;
+}
+
+.sp3d-house-item:hover {
+  transform: translateX(4px);
+}
+
+.sp3d-zone-pill {
+  transition:
+    background-color 0.18s ease,
+    border-color 0.18s ease,
+    color 0.18s ease,
+    transform 0.18s var(--ease-spring, cubic-bezier(0.34, 1.56, 0.64, 1));
+}
+
+.sp3d-zone-pill:hover {
+  transform: translateY(-1px);
+}
+
+/* Reflexo líquido no botão primário */
+.sp3d-btn-primary {
+  position: relative;
+  overflow: hidden;
+}
+
+.sp3d-btn-primary::after {
+  content: "";
+  position: absolute;
+  top: -20%;
+  bottom: -20%;
+  left: 0;
+  width: 45%;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(255, 255, 255, 0.36),
+    transparent
+  );
+  transform: translateX(-165%) skewX(-22deg);
+  transition: transform 0.62s var(--ease-liquid, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.sp3d-btn-primary:hover:not(:disabled)::after {
+  transform: translateX(345%) skewX(-22deg);
+}
+
+/* 3. Pulso nos alertas e beacons 3D */
+@keyframes sp3dAlertGlow {
+  0%, 100% {
+    box-shadow: 0 0 0 0 var(--sp3d-danger-soft);
+  }
+  50% {
+    box-shadow: 0 0 0 7px transparent;
+  }
+}
+
+@keyframes sp3dBeaconPulse {
+  0%, 100% {
+    box-shadow: 0 0 0 4px var(--sp3d-danger-soft), 0 0 12px var(--sp3d-danger);
+  }
+  50% {
+    box-shadow: 0 0 0 9px transparent, 0 0 18px var(--sp3d-danger);
+  }
+}
+
+.sp3d-alert-banner {
+  animation: sp3dAlertGlow 2.4s ease-out infinite;
+}
+
+.sp3d-surface-beacon.alert {
+  animation: sp3dBeaconPulse 1.8s ease-out infinite;
+}
+
+/* 4. Recálculo concêntrico nos breakpoints */
+@media (max-width: 760px) {
+  .sp3d-wrapper {
+    --sp3d-radius: 28px;
+    --sp3d-pad: 12px;
+    --sp3d-pad-md: 8px;
+  }
+
+  .sp3d-tabs {
+    padding: 4px;
+    border-radius: var(--sp3d-radius-md);
+  }
+
+  .sp3d-tab {
+    border-radius: calc(var(--sp3d-radius-md) - 4px);
+  }
+}
+
+@media (max-width: 600px) {
+  .sp3d-wrapper {
+    --sp3d-radius: 24px;
+    --sp3d-pad: 10px;
+    --sp3d-pad-md: 6px;
+  }
+}
+
+/* Alto contraste: cantos retos + sem reflexos ou pulsos */
+[data-theme="contrast"] .sp3d-wrapper {
+  --sp3d-radius: 0px;
+  --sp3d-radius-md: 0px;
+  --sp3d-radius-sm: 0px;
+  --sp3d-float-radius: 0px;
+  --sp3d-float-inner: 0px;
+}
+
+[data-theme="contrast"] .sp3d-btn-primary::after {
+  display: none;
+}
+
+[data-theme="contrast"] .sp3d-alert-banner,
+[data-theme="contrast"] .sp3d-surface-beacon.alert {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sp3d-wrapper,
+  .sp3d-mananciais-strip,
+  .sp3d-grid,
+  .sp3d-cep-panel,
+  .sp3d-api-panel,
+  .sp3d-stage,
+  .sp3d-inspector,
+  .sp3d-zoom-view,
+  .sp3d-float-card,
+  .sp3d-cep-result,
+  .sp3d-msg,
+  .sp3d-alert-banner,
+  .sp3d-surface-beacon.alert {
+    animation: none !important;
+  }
+
+  .sp3d-btn-primary::after {
+    display: none;
+  }
+
+  .sp3d-metric-box,
+  .sp3d-house-item,
+  .sp3d-zone-pill {
+    transition: none !important;
+    transform: none !important;
+  }
+}

@@ -2,6 +2,14 @@
 
 /* Container principal cobrindo 100% da viewport sem afetar o body global */
 .auth-container {
+  --radius-auth-card: 36px;
+  --pad-auth-card: 22px;
+  --radius-auth-inner: calc(var(--radius-auth-card) - var(--pad-auth-card));
+
+  --radius-auth-modal: 32px;
+  --pad-auth-modal: 20px;
+  --radius-auth-modal-inner: calc(var(--radius-auth-modal) - var(--pad-auth-modal));
+
   position: fixed;
   inset: 0;
   z-index: 50;
@@ -31,7 +39,7 @@
   background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noiseFilter'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noiseFilter)'/%3E%3C/svg%3E");
 }
 
-/* Camada 2: Malha pontilhada de telemetria + orbes luminosos para refração no vidro */
+/* Camada 2: Malha pontilhada de telemetria + orbes luminosos animados para refração no vidro */
 .auth-container::after {
   content: "";
   position: fixed;
@@ -43,9 +51,10 @@
     radial-gradient(420px circle at 25% 28%, rgba(0, 245, 212, 0.25), transparent 70%),
     radial-gradient(400px circle at 76% 74%, rgba(255, 46, 147, 0.2), transparent 70%),
     radial-gradient(460px circle at 80% 18%, rgba(39, 184, 255, 0.25), transparent 70%);
-  background-size: 26px 26px, 100% 100%, 100% 100%, 100% 100%;
+  background-size: 26px 26px, 140% 140%, 140% 140%, 140% 140%;
   -webkit-mask-image: radial-gradient(ellipse 92% 88% at 50% 45%, #000 55%, transparent 100%);
   mask-image: radial-gradient(ellipse 92% 88% at 50% 45%, #000 55%, transparent 100%);
+  animation: hsAuthAmbient 18s ease-in-out infinite alternate;
 }
 
 /* Card Liquid Glass */
@@ -57,8 +66,8 @@
   background: linear-gradient(145deg, rgba(4, 28, 72, 0.58), rgba(2, 16, 46, 0.72));
   backdrop-filter: blur(26px) saturate(185%) brightness(1.04);
   -webkit-backdrop-filter: blur(26px) saturate(185%) brightness(1.04);
-  border-radius: 26px;
-  padding: 2.2rem 2rem;
+  border-radius: var(--radius-auth-card);
+  padding: calc(var(--pad-auth-card) + 8px) var(--pad-auth-card) var(--pad-auth-card);
   box-shadow:
     0 24px 60px -18px rgba(2, 20, 62, 0.65),
     inset 0 1px 0 rgba(255, 255, 255, 0.45),
@@ -72,7 +81,7 @@
   content: "";
   position: absolute;
   inset: 0;
-  border-radius: 26px;
+  border-radius: inherit;
   padding: 1.4px;
   background: linear-gradient(
     135deg,
@@ -102,8 +111,8 @@
 /* Botão de aparência (apenas ícone) para alternar Alto Contraste */
 .auth-contrast-btn {
   position: absolute;
-  top: 1.15rem;
-  right: 1.15rem;
+  top: 18px;
+  right: 18px;
   z-index: 2;
   width: 36px;
   height: 36px;
@@ -114,7 +123,16 @@
   display: grid;
   place-items: center;
   cursor: pointer;
-  transition: border-color 0.2s ease, background 0.2s ease, color 0.2s ease, box-shadow 0.2s ease;
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease,
+    box-shadow 0.2s ease,
+    transform 0.28s var(--ease-spring, cubic-bezier(0.34, 1.56, 0.64, 1));
+}
+
+.auth-contrast-btn:hover {
+  transform: rotate(15deg) scale(1.06);
 }
 
 .auth-contrast-btn:hover,
@@ -128,6 +146,7 @@
 .auth-header {
   text-align: center;
   margin-bottom: 1.4rem;
+  animation: hsAuthItemIn 0.5s var(--ease-liquid, cubic-bezier(0.22, 1, 0.36, 1)) 0.08s both;
 }
 
 .auth-logo {
@@ -163,11 +182,12 @@
 
 .auth-alert {
   padding: 0.75rem 1rem;
-  border-radius: 12px;
+  border-radius: var(--radius-auth-inner);
   font-size: 0.85rem;
   font-weight: 600;
   margin-bottom: 1rem;
   backdrop-filter: blur(10px);
+  animation: hsAuthItemIn 0.32s var(--ease-liquid, cubic-bezier(0.22, 1, 0.36, 1)) both;
 }
 
 .auth-error {
@@ -189,9 +209,12 @@
   flex-direction: column;
   gap: 0.65rem;
   width: 100%;
+  animation: hsAuthItemIn 0.5s var(--ease-liquid, cubic-bezier(0.22, 1, 0.36, 1)) 0.14s both;
 }
 
 .btn-social {
+  position: relative;
+  overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -263,6 +286,7 @@
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.08em;
+  animation: hsAuthItemIn 0.48s var(--ease-liquid, cubic-bezier(0.22, 1, 0.36, 1)) 0.19s both;
 }
 
 .auth-divider::before,
@@ -289,6 +313,14 @@
   flex-direction: column;
   gap: 0.4rem;
 }
+
+.auth-form .form-group {
+  animation: hsAuthItemIn 0.48s var(--ease-liquid, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+
+.auth-form .form-group:nth-of-type(1) { animation-delay: 0.23s; }
+.auth-form .form-group:nth-of-type(2) { animation-delay: 0.28s; }
+.auth-form .form-group:nth-of-type(3) { animation-delay: 0.33s; }
 
 .label-row {
   display: flex;
@@ -331,7 +363,7 @@
 .form-group input {
   background: rgba(3, 20, 56, 0.55);
   border: 1px solid rgba(255, 255, 255, 0.28);
-  border-radius: 14px;
+  border-radius: var(--radius-auth-inner);
   padding: 0.75rem 0.95rem;
   color: #ffffff;
   font-family: inherit;
@@ -359,6 +391,8 @@
 }
 
 .auth-btn {
+  position: relative;
+  overflow: hidden;
   margin-top: 0.6rem;
   background: linear-gradient(135deg, #ff2e93, #ff63af);
   border: 1px solid rgba(255, 255, 255, 0.45);
@@ -374,6 +408,7 @@
   font-size: 0.95rem;
   cursor: pointer;
   transition: filter 0.2s ease, transform 0.2s ease;
+  animation: hsAuthItemIn 0.5s var(--ease-liquid, cubic-bezier(0.22, 1, 0.36, 1)) 0.35s both;
 }
 
 .auth-btn:hover:not(:disabled) {
@@ -389,6 +424,31 @@
   cursor: not-allowed;
 }
 
+/* Reflexo líquido diagonal nos botões principais e sociais */
+.auth-btn::after,
+.btn-social::after {
+  content: "";
+  position: absolute;
+  top: -20%;
+  bottom: -20%;
+  left: 0;
+  width: 44%;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(255, 255, 255, 0.34),
+    transparent
+  );
+  transform: translateX(-165%) skewX(-22deg);
+  transition: transform 0.65s var(--ease-liquid, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.auth-btn:hover:not(:disabled)::after,
+.btn-social:hover:not(:disabled)::after {
+  transform: translateX(345%) skewX(-22deg);
+}
+
 .auth-footer {
   margin-top: 1.5rem;
   text-align: center;
@@ -398,6 +458,7 @@
   justify-content: center;
   align-items: center;
   gap: 0.4rem;
+  animation: hsAuthItemIn 0.48s var(--ease-liquid, cubic-bezier(0.22, 1, 0.36, 1)) 0.4s both;
 }
 
 .auth-link {
@@ -428,6 +489,7 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
+  animation: hsAuthItemIn 0.48s var(--ease-liquid, cubic-bezier(0.22, 1, 0.36, 1)) 0.44s both;
 }
 
 .auth-legal-link {
@@ -465,14 +527,15 @@
   display: grid;
   place-items: center;
   padding: 20px;
+  animation: hsAuthBackdropIn 0.22s ease-out both;
 }
 
 .auth-modal-card {
   position: relative;
   width: 100%;
   max-width: 460px;
-  padding: 24px;
-  border-radius: 26px;
+  padding: var(--pad-auth-modal);
+  border-radius: var(--radius-auth-modal);
   background: linear-gradient(145deg, rgba(4, 28, 72, 0.78), rgba(2, 16, 46, 0.9));
   backdrop-filter: blur(26px) saturate(185%) brightness(1.04);
   -webkit-backdrop-filter: blur(26px) saturate(185%) brightness(1.04);
@@ -481,7 +544,7 @@
     inset 0 1px 0 rgba(255, 255, 255, 0.45);
   color: #f5fbff;
   overflow: hidden;
-  animation: authFadeUp 0.25s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: hsAuthModalSpring 0.34s var(--ease-liquid, cubic-bezier(0.22, 1, 0.36, 1)) both;
 }
 
 .auth-modal-header {
@@ -509,13 +572,18 @@
   display: grid;
   place-items: center;
   cursor: pointer;
-  transition: border-color 0.2s ease, background 0.2s ease, color 0.2s ease;
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease,
+    transform 0.28s var(--ease-spring, cubic-bezier(0.34, 1.56, 0.64, 1));
 }
 
 .auth-modal-close:hover {
   border-color: #ff2e93;
   background: rgba(255, 46, 147, 0.25);
   color: #ffd1e6;
+  transform: rotate(90deg);
 }
 
 .auth-modal-body {
@@ -528,9 +596,9 @@
 }
 
 /* =========================================================
-ISOLAMENTO COMPLETO PARA ESCURO, CLARO, CONTRASTE E CONFORTO
-(Mantém o Azul Oceano como padrão 100% idêntico ao original acima)
-========================================================= */
+   ISOLAMENTO COMPLETO PARA ESCURO, CLARO, CONTRASTE E CONFORTO
+   (Mantém o Azul Oceano como padrão 100% idêntico ao original acima)
+   ========================================================= */
 [data-theme="dark"] .auth-container,
 [data-theme="light"] .auth-container,
 [data-theme="contrast"] .auth-container,
@@ -667,6 +735,11 @@ ISOLAMENTO COMPLETO PARA ESCURO, CLARO, CONTRASTE E CONFORTO
   border-color: #ffffff;
   color: #000000;
   box-shadow: none;
+}
+
+[data-theme="contrast"] .auth-btn::after,
+[data-theme="contrast"] .btn-social::after {
+  display: none;
 }
 
 [data-theme="dark"] .auth-divider,
@@ -809,6 +882,9 @@ ISOLAMENTO COMPLETO PARA ESCURO, CLARO, CONTRASTE E CONFORTO
   color: var(--text-secondary);
 }
 
+/* =========================================================
+   KEYFRAMES, RESPONSIVIDADE E ACESSIBILIDADE
+   ========================================================= */
 @keyframes authFadeUp {
   from {
     opacity: 0;
@@ -820,9 +896,89 @@ ISOLAMENTO COMPLETO PARA ESCURO, CLARO, CONTRASTE E CONFORTO
   }
 }
 
+@keyframes hsAuthAmbient {
+  0% {
+    background-position: 0 0, 0% 0%, 100% 100%, 90% 10%;
+  }
+  50% {
+    background-position: 0 0, 35% 24%, 64% 76%, 68% 32%;
+  }
+  100% {
+    background-position: 0 0, 18% 42%, 82% 58%, 78% 16%;
+  }
+}
+
+@keyframes hsAuthItemIn {
+  from {
+    opacity: 0;
+    translate: 0 12px;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+@keyframes hsAuthBackdropIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes hsAuthModalSpring {
+  from {
+    opacity: 0;
+    translate: 0 18px;
+    scale: 0.94;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+    scale: 1;
+  }
+}
+
+@media (max-width: 480px) {
+  .auth-container {
+    --radius-auth-card: 30px;
+    --pad-auth-card: 18px;
+    --radius-auth-modal: 26px;
+    --pad-auth-modal: 16px;
+  }
+
+  .auth-contrast-btn {
+    top: 14px;
+    right: 14px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .auth-container::after,
   .auth-card,
+  .auth-header,
+  .social-auth-group,
+  .auth-divider,
+  .auth-form .form-group,
+  .auth-btn,
+  .auth-footer,
+  .auth-legal-footer,
+  .auth-alert,
+  .auth-modal-backdrop,
   .auth-modal-card {
-    animation: none;
+    animation: none !important;
+  }
+
+  .auth-btn::after,
+  .btn-social::after {
+    display: none;
+  }
+
+  .auth-contrast-btn,
+  .auth-modal-close {
+    transition: none !important;
+    transform: none !important;
   }
 }

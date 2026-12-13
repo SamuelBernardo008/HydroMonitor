@@ -25,7 +25,7 @@ import PainelDados from "../components/PainelDados";
 
 import { DISTANCIA_CHEIO_CM, PROFUNDIDADE_PADRAO_CM, LIMIAR_TAMPA_LUZ } from "../config";
 
-function calcularPercentual(
+export function calcularPercentual(
   distanciaCm,
   nivel,
   profundidade = PROFUNDIDADE_PADRAO_CM
@@ -510,6 +510,11 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
         <div className="map-page-wrapper">
           <MapaSaoPaulo3D
             usuario={perfilUsuario}
+            telemetria={telemetria}
+            dispositivoAtivo={dispositivoAtivo}
+            dispositivos={dispositivos}
+            mqttConectado={mqttConectado}
+            calcularPercentual={calcularPercentual}
             onVoltar={() => setPaginaAtual("dashboard")}
           />
         </div>
