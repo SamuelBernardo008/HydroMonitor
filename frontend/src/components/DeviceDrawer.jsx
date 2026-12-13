@@ -3,8 +3,9 @@ import {
   X,
   Wifi,
   WifiOff,
-  Database,
+  Server,
   ServerOff,
+  Activity,
   Clock,
   Cpu,
   Plus,
@@ -20,7 +21,12 @@ import {
 import { ThemeMenu } from "./ThemeMenu";
 import "./DeviceDrawer.css";
 
-import { PROFUNDIDADE_PADRAO_CM as PROFUNDIDADE_PADRAO, PROFUNDIDADE_MIN_CM, PROFUNDIDADE_MAX_CM, DISTANCIA_CHEIO_CM } from "../config";
+import {
+  PROFUNDIDADE_PADRAO_CM as PROFUNDIDADE_PADRAO,
+  PROFUNDIDADE_MIN_CM,
+  PROFUNDIDADE_MAX_CM,
+  DISTANCIA_CHEIO_CM,
+} from "../config";
 
 export function DeviceDrawer({
   aberto,
@@ -33,6 +39,8 @@ export function DeviceDrawer({
   onRemover,
   onAtualizarProfundidade,
   mqttConectado,
+  telemetriaAtiva,
+  telemetriaExpirada,
   servidorAtivo,
   ultimaHora,
   telemetria,
@@ -86,7 +94,9 @@ export function DeviceDrawer({
       return { erro: "Informe um valor numérico válido em centímetros." };
     }
     if (profundidade < PROFUNDIDADE_MIN_CM || profundidade > PROFUNDIDADE_MAX_CM) {
-      return { erro: `A profundidade da caixa deve ficar entre ${PROFUNDIDADE_MIN_CM} cm e ${PROFUNDIDADE_MAX_CM} cm.` };
+      return {
+        erro: `A profundidade da caixa deve ficar entre ${PROFUNDIDADE_MIN_CM} cm e ${PROFUNDIDADE_MAX_CM} cm.`,
+      };
     }
     return { profundidade: Math.round(profundidade * 10) / 10 };
   }
@@ -177,6 +187,31 @@ export function DeviceDrawer({
   const profundidadeAtiva =
     dispositivoAtivo?.profundidade ?? PROFUNDIDADE_PADRAO;
 
+  // Status compacto da telemetria real do HydroSaver
+  let statusHydroClasse = "";
+  let statusHydroTexto = "Sem aparelho";
+  let statusHydroTitulo = "Nenhum dispositivo selecionado no painel";
+
+  if (dispositivoAtivo) {
+    if (!mqttConectado) {
+      statusHydroClasse = "bad";
+      statusHydroTexto = "HydroSaver offline";
+      statusHydroTitulo = "Broker MQTT desconectado — sem telemetria";
+    } else if (telemetriaAtiva) {
+      statusHydroClasse = "ok";
+      statusHydroTexto = "Recebendo leituras";
+      statusHydroTitulo = "HydroSaver enviando leituras em tempo real";
+    } else if (telemetriaExpirada) {
+      statusHydroClasse = "warn";
+      statusHydroTexto = "Sem telemetria (>20s)";
+      statusHydroTitulo = "HydroSaver sem telemetria há mais de 20 segundos";
+    } else {
+      statusHydroClasse = "warn";
+      statusHydroTexto = "Aguardando leituras";
+      statusHydroTitulo = "Broker conectado, aguardando leituras do HydroSaver";
+    }
+  }
+
   return (
     <>
       <div
@@ -209,19 +244,38 @@ export function DeviceDrawer({
           </button>
         </div>
 
-        {/* Status da Conexão */}
+        {/* Status da Conexão em pílulas compactas */}
         <section className="drawer-section">
           <h3 className="drawer-section-label">Status da Conexão</h3>
           <div className="drawer-status-grid">
-            <span className={`drawer-status-pill ${mqttConectado ? "ok" : "bad"}`}>
+            <span
+              className={`drawer-status-pill ${mqttConectado ? "ok" : "bad"}`}
+              title="Canal de comunicação com o broker MQTT"
+            >
               {mqttConectado ? <Wifi size={14} /> : <WifiOff size={14} />}
-              MQTT {mqttConectado ? "conectado" : "desconectado"}
+              Broker {mqttConectado ? "conectado" : "desconectado"}
             </span>
-            <span className={`drawer-status-pill ${servidorAtivo ? "ok" : "bad"}`}>
-              {servidorAtivo ? <Database size={14} /> : <ServerOff size={14} />}
-              Banco {servidorAtivo ? "ativo" : "fora do ar"}
+
+            <span
+              className={`drawer-status-pill ${servidorAtivo ? "ok" : "bad"}`}
+              title="Disponibilidade do servidor backend Flask"
+            >
+              {servidorAtivo ? <Server size={14} /> : <ServerOff size={14} />}
+              Flask {servidorAtivo ? "disponível" : "indisponível"}
             </span>
-            <span className="drawer-status-pill">
+
+            <span
+              className={`drawer-status-pill ${statusHydroClasse}`}
+              title={statusHydroTitulo}
+            >
+              <Activity size={14} />
+              {statusHydroTexto}
+            </span>
+
+            <span
+              className="drawer-status-pill"
+              title="Horário da última leitura recebida"
+            >
               <Clock size={14} />
               <b>{ultimaHora}</b>
             </span>
@@ -249,13 +303,13 @@ export function DeviceDrawer({
           ) : (
             <div className="device-list">
               {dispositivos.map((dev) => {
-                const conectado = dispositivoAtivo?.id === dev.id;
+                const selecionado = dispositivoAtivo?.id === dev.id;
                 const profDev = dev.profundidade ?? PROFUNDIDADE_PADRAO;
 
                 return (
                   <div
                     key={dev.id}
-                    className={`device-item ${conectado ? "active" : ""}`}
+                    className={`device-item ${selecionado ? "active" : ""}`}
                   >
                     <div className="device-info">
                       <span className="device-icon">
@@ -270,7 +324,7 @@ export function DeviceDrawer({
                     </div>
 
                     <div className="device-actions">
-                      {conectado ? (
+                      {selecionado ? (
                         <button
                           type="button"
                           className="btn-device-toggle connected"
@@ -469,7 +523,7 @@ export function DeviceDrawer({
 
                 <p className="device-hint">
                   Várias contas podem monitorar o mesmo <b>ID</b> simultaneamente pelo tópico{" "}
-                  <b>hydrosaver/&lt;ID&gt;/dados</b>.
+                  <b>hydromonitor/&lt;ID&gt;/dados</b>.
                 </p>
               </form>
             </div>

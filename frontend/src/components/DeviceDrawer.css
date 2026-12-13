@@ -131,7 +131,7 @@
   z-index: 20;
 }
 
-/* Status do sistema dentro da gaveta */
+/* Status do sistema dentro da gaveta (botões pequenos em pílula) */
 .drawer-status-grid {
   display: flex;
   flex-wrap: wrap;
@@ -155,6 +155,12 @@
   background: rgba(0, 245, 212, 0.16);
   border-color: rgba(0, 245, 212, 0.65);
   color: #9effef;
+}
+
+.drawer-status-pill.warn {
+  background: rgba(245, 158, 11, 0.22);
+  border-color: rgba(251, 191, 36, 0.75);
+  color: #fde047;
 }
 
 .drawer-status-pill.bad {
@@ -912,6 +918,20 @@
   background: var(--ok-bg);
   border-color: var(--ok-border);
   color: var(--ok-text);
+}
+
+[data-theme="dark"] .drawer-status-pill.warn,
+[data-theme="contrast"] .drawer-status-pill.warn,
+[data-theme="comfort"] .drawer-status-pill.warn {
+  background: var(--mid-bg);
+  border-color: var(--mid-border);
+  color: var(--mid-text);
+}
+
+[data-theme="light"] .drawer-status-pill.warn {
+  background: #fef3c7;
+  border-color: #f59e0b;
+  color: #92400e;
 }
 
 [data-theme="dark"] .drawer-status-pill.bad,

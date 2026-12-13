@@ -24,6 +24,10 @@ export default function Reservatorio({
   telemetria,
   tampaAberta,
 }) {
+  const dispositivoOnline = Boolean(
+    mqttConectado && dispositivoAtivo && telemetria
+  );
+
   return (
     <section className="card hero">
       <div className={bannerClasse}>
@@ -121,10 +125,18 @@ export default function Reservatorio({
         </div>
       )}
 
+      {telemetria && !telemetria.sensor_valido && !telemetria.protecao_ativa && (
+        <div className="alert-banner alert-warn" role="status">
+          <span>
+            Leitura imprecisa ou falha no sensor ultrassônico: verifique o nível físico do reservatório. O controle manual da válvula permanece bloqueado até a leitura estabilizar.
+          </span>
+        </div>
+      )}
+
       <div className="btn-group">
         <button
           className="btn btn-mute"
-          disabled={!mqttConectado || !dispositivoAtivo || enviandoComando}
+          disabled={!dispositivoOnline || enviandoComando}
           onClick={() => enviarComando("MUTE")}
         >
           <BellOff size={17} />
@@ -133,8 +145,7 @@ export default function Reservatorio({
         <button
           className="btn btn-servo"
           disabled={
-            !mqttConectado ||
-            !dispositivoAtivo ||
+            !dispositivoOnline ||
             !telemetria?.sensor_valido ||
             telemetria?.protecao_ativa ||
             enviandoComando

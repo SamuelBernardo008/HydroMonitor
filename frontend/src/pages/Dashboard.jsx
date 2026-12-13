@@ -120,7 +120,14 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
   const fotoInputRef = useRef(null);
 
   // Estados compartilhados ficam no Dashboard; cada hook cuida de uma responsabilidade.
-  const { telemetria, setTelemetria, mqttConectado, ultimaHora } = useMQTT(dispositivoAtivo);
+  const {
+    telemetria,
+    setTelemetria,
+    mqttConectado,
+    telemetriaAtiva,
+    telemetriaExpirada,
+    ultimaHora,
+  } = useMQTT(dispositivoAtivo);
   const { historico, setHistorico, carregarHistorico } = useHistorico(dispositivoAtivo, setServidorAtivo);
   const {
     dispositivos,
@@ -456,6 +463,8 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
         onRemover={handleRemoverDispositivo}
         onAtualizarProfundidade={handleAtualizarProfundidade}
         mqttConectado={mqttConectado}
+        telemetriaAtiva={telemetriaAtiva}
+        telemetriaExpirada={telemetriaExpirada}
         servidorAtivo={servidorAtivo}
         ultimaHora={ultimaHora}
         telemetria={telemetria}

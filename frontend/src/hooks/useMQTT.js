@@ -1,7 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import mqtt from "mqtt";
 
-import { MQTT_URL, MQTT_TOPIC_PREFIX, MQTT_KEEPALIVE_S, MQTT_CONNECT_TIMEOUT_MS, MQTT_RECONNECT_MS } from "../config";
+import {
+  MQTT_URL,
+  MQTT_TOPIC_PREFIX,
+  MQTT_KEEPALIVE_S,
+  MQTT_CONNECT_TIMEOUT_MS,
+  MQTT_RECONNECT_MS,
+  TELEMETRIA_TIMEOUT_MS,
+} from "../config";
 
 function getTopicoDados(deviceId) {
   return `${MQTT_TOPIC_PREFIX}/${String(deviceId).trim().toUpperCase()}/dados`;
@@ -9,9 +16,12 @@ function getTopicoDados(deviceId) {
 
 // Uma conexão por Dashboard; as mensagens são filtradas pelo aparelho selecionado.
 export function useMQTT(dispositivoAtivo) {
-  const [telemetria, setTelemetria] = useState(null);
+  const [telemetria, setTelemetriaState] = useState(null);
   const [mqttConectado, setMqttConectado] = useState(false);
   const [ultimaHora, setUltimaHora] = useState("--:--:--");
+  const [ultimoRecebimentoMs, setUltimoRecebimentoMs] = useState(null);
+  const [telemetriaExpirada, setTelemetriaExpirada] = useState(false);
+
   const mqttClientRef = useRef(null);
   const topicoInscritoRef = useRef(null);
   const dispositivoAtivoRef = useRef(null);
@@ -20,9 +30,30 @@ export function useMQTT(dispositivoAtivo) {
     dispositivoAtivoRef.current = dispositivoAtivo;
   }, [dispositivoAtivo]);
 
+  // Limpa telemetria anterior imediatamente ao trocar ou desconectar o aparelho ativo
+  useEffect(() => {
+    setTelemetriaState(null);
+    setUltimoRecebimentoMs(null);
+    setTelemetriaExpirada(false);
+    setUltimaHora("--:--:--");
+  }, [dispositivoAtivo?.id]);
+
+  // Wrapper compatível com useDispositivos: garante que limpar telemetria zere o relógio
+  const setTelemetria = useCallback((valor) => {
+    if (!valor) {
+      setTelemetriaState(null);
+      setUltimoRecebimentoMs(null);
+      setTelemetriaExpirada(false);
+      return;
+    }
+    setTelemetriaState(valor);
+  }, []);
+
   const aplicarLeitura = useCallback((data, deviceId) => {
-    if (!data) return;
-    setTelemetria({
+    if (!data || typeof data !== "object") return;
+    const agora = Date.now();
+
+    setTelemetriaState({
       device_id: deviceId,
       distancia_cm: data.distancia_cm ?? data.distancia ?? 0,
       luz: data.luz ?? 0,
@@ -31,12 +62,32 @@ export function useMQTT(dispositivoAtivo) {
       modo_manual: Boolean(data.modo_manual),
       alarme_silenciado: Boolean(data.alarme_silenciado),
       profundidade_cm: data.profundidade_cm ?? null,
-      sensor_valido: typeof data.sensor_valido === "boolean"
-        ? data.sensor_valido : Number(data.nivel) > 0 && Number(data.distancia_cm ?? data.distancia) > 0,
+      sensor_valido:
+        typeof data.sensor_valido === "boolean"
+          ? data.sensor_valido
+          : Number(data.nivel) > 0 && Number(data.distancia_cm ?? data.distancia) > 0,
       protecao_ativa: data.protecao_ativa === true,
     });
-    setUltimaHora(new Date().toLocaleTimeString());
+    setUltimoRecebimentoMs(agora);
+    setTelemetriaExpirada(false);
+    setUltimaHora(new Date(agora).toLocaleTimeString());
   }, []);
+
+  // Rebaixa o status para sem telemetria após 20 segundos sem novos pacotes
+  useEffect(() => {
+    if (!mqttConectado || ultimoRecebimentoMs === null) return;
+
+    const verificarTimeout = () => {
+      if (Date.now() - ultimoRecebimentoMs > TELEMETRIA_TIMEOUT_MS) {
+        setTelemetriaState(null);
+        setUltimoRecebimentoMs(null);
+        setTelemetriaExpirada(true);
+      }
+    };
+
+    const intervalId = setInterval(verificarTimeout, 1000);
+    return () => clearInterval(intervalId);
+  }, [mqttConectado, ultimoRecebimentoMs]);
 
   // --- MQTT DIRETO NO BROKER (SEM WEBSOCKET LOCAL) ---
   useEffect(() => {
@@ -55,7 +106,9 @@ export function useMQTT(dispositivoAtivo) {
       if (!ativo) return;
       topicoInscritoRef.current = null;
       setMqttConectado(false);
-      setTelemetria(null);
+      setTelemetriaState(null);
+      setUltimoRecebimentoMs(null);
+      setTelemetriaExpirada(false);
     };
 
     client.on("connect", () => {
@@ -68,6 +121,7 @@ export function useMQTT(dispositivoAtivo) {
         topicoInscritoRef.current = topico;
       }
     });
+
     client.on("message", (topic, payload) => {
       if (!ativo) return;
       const dev = dispositivoAtivoRef.current;
@@ -78,9 +132,11 @@ export function useMQTT(dispositivoAtivo) {
         console.error("Erro ao ler mensagem MQTT:", err);
       }
     });
+
     client.on("close", marcarOffline);
     client.on("offline", marcarOffline);
     client.on("error", (err) => console.warn("Erro na conexão MQTT:", err));
+
     const marcarOnline = () => {
       if (!ativo || !client.connected) return;
       setMqttConectado(true);
@@ -91,6 +147,7 @@ export function useMQTT(dispositivoAtivo) {
         topicoInscritoRef.current = topico;
       }
     };
+
     window.addEventListener("offline", marcarOffline);
     window.addEventListener("online", marcarOnline);
 
@@ -115,5 +172,19 @@ export function useMQTT(dispositivoAtivo) {
     if (novoTopico) client.subscribe(novoTopico, { qos: 0 });
   }, [mqttConectado, dispositivoAtivo]);
 
-  return { telemetria, setTelemetria, mqttConectado, ultimaHora };
+  const telemetriaAtiva = Boolean(
+    mqttConectado &&
+      dispositivoAtivo?.id &&
+      telemetria &&
+      ultimoRecebimentoMs !== null
+  );
+
+  return {
+    telemetria,
+    setTelemetria,
+    mqttConectado,
+    telemetriaAtiva,
+    telemetriaExpirada,
+    ultimaHora,
+  };
 }
