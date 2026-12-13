@@ -35,6 +35,19 @@ export default function App() {
     setMostrandoSplash(false);
   }, []);
 
+  const handleAtualizarUsuario = useCallback((dadosAtualizados) => {
+    if (!dadosAtualizados) return;
+    setUsuario((prev) => {
+      const proximo = prev ? { ...prev, ...dadosAtualizados } : dadosAtualizados;
+      try {
+        localStorage.setItem("hydrosystem_user", JSON.stringify(proximo));
+      } catch {
+        // Ignora bloqueio de storage em modo privado restrito
+      }
+      return proximo;
+    });
+  }, []);
+
   // Limpa a sessão e volta para a tela de login
   function handleLogout() {
     localStorage.removeItem("hydrosystem_token");
@@ -58,5 +71,12 @@ export default function App() {
   }
 
   // key={usuario.id} garante que o Dashboard reinicie o estado ao trocar de conta
-  return <Dashboard key={usuario.id} usuario={usuario} onLogout={handleLogout} />;
+  return (
+    <Dashboard
+      key={usuario.id}
+      usuario={usuario}
+      onLogout={handleLogout}
+      onAtualizarUsuario={handleAtualizarUsuario}
+    />
+  );
 }

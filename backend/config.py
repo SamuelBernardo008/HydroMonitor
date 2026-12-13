@@ -24,7 +24,9 @@ MQTT_BROKER = os.environ.get("MQTT_BROKER", "broker.emqx.io")
 MQTT_PORT = int(os.environ.get("MQTT_PORT", 1883))
 MQTT_TOPIC_PREFIX = "hydromonitor"
 TOPICO_TELEMETRIA_WILDCARD = f"{MQTT_TOPIC_PREFIX}/+/dados"
+TOPICO_ACK_WILDCARD = f"{MQTT_TOPIC_PREFIX}/+/ack"
 MQTT_TELEMETRIA_TIMEOUT_S = 20.0
+COMANDO_ACK_TIMEOUT_S = 3.0
 
 # Parâmetros físicos do reservatório HydroSaver
 DISTANCIA_CHEIO_CM = 4.0

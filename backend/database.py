@@ -10,8 +10,19 @@ from config import (
 )
 
 
+def get_db_connection(row_factory=None):
+    """Abre conexão SQLite configurada para acesso concorrente entre Flask e MQTT."""
+    conn = sqlite3.connect(DB_FILE, timeout=15.0)
+    if row_factory is not None:
+        conn.row_factory = row_factory
+    conn.execute("PRAGMA busy_timeout = 15000")
+    return conn
+
+
 def init_db():
-    conn = sqlite3.connect(DB_FILE)
+    conn = get_db_connection()
+    conn.execute("PRAGMA journal_mode = WAL")
+    conn.execute("PRAGMA synchronous = NORMAL")
     cursor = conn.cursor()
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS leituras (
@@ -74,9 +85,33 @@ def init_db():
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             device_id TEXT,
             comando TEXT,
-            executado BOOLEAN DEFAULT 0
+            comando_id TEXT,
+            executado BOOLEAN DEFAULT 0,
+            status TEXT DEFAULT 'pendente',
+            criado_em TEXT,
+            respondido_em TEXT
         )
     """)
+
+    colunas_comandos = [
+        row[1] for row in cursor.execute("PRAGMA table_info(comandos)").fetchall()
+    ]
+    if "device_id" not in colunas_comandos:
+        cursor.execute("ALTER TABLE comandos ADD COLUMN device_id TEXT")
+    if "comando_id" not in colunas_comandos:
+        cursor.execute("ALTER TABLE comandos ADD COLUMN comando_id TEXT")
+    if "status" not in colunas_comandos:
+        cursor.execute("ALTER TABLE comandos ADD COLUMN status TEXT DEFAULT 'pendente'")
+    if "criado_em" not in colunas_comandos:
+        cursor.execute("ALTER TABLE comandos ADD COLUMN criado_em TEXT")
+    if "respondido_em" not in colunas_comandos:
+        cursor.execute("ALTER TABLE comandos ADD COLUMN respondido_em TEXT")
+
+    cursor.execute("""
+        CREATE INDEX IF NOT EXISTS idx_comandos_comando_id
+        ON comandos (comando_id)
+    """)
+
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS usuarios (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -205,6 +240,78 @@ def init_db():
     conn.close()
 
 
+def registrar_comando_enviado(device_id: str, comando: str, comando_id: str | None = None) -> int:
+    """Registra o envio de um comando MQTT aguardando confirmação (ACK) do dispositivo."""
+    agora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute(
+        """
+        INSERT INTO comandos (device_id, comando, comando_id, executado, status, criado_em)
+        VALUES (?, ?, ?, 0, 'enviado', ?)
+        """,
+        (device_id.strip().upper(), comando, comando_id, agora),
+    )
+    row_id = cursor.lastrowid
+    conn.commit()
+    conn.close()
+    return row_id
+
+
+def registrar_ack_comando(device_id: str, comando_id: str, status_ack: str) -> bool:
+    """Atualiza no banco a confirmação (`executado` ou `recusado`) publicada pelo ESP32."""
+    if not device_id or not comando_id or status_ack not in {"executado", "recusado"}:
+        return False
+
+    agora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    executado_flag = 1 if status_ack == "executado" else 0
+
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute(
+        """
+        UPDATE comandos
+        SET executado = ?, status = ?, respondido_em = ?
+        WHERE comando_id = ? AND UPPER(device_id) = UPPER(?)
+        """,
+        (executado_flag, status_ack, agora, comando_id.strip().lower(), device_id.strip().upper()),
+    )
+    alterados = cursor.rowcount
+    conn.commit()
+    conn.close()
+    return alterados > 0
+
+
+def obter_comando_por_id(comando_id: str) -> dict | None:
+    """Consulta o estado atual de um comando pelo seu identificador hexadecimal."""
+    if not comando_id:
+        return None
+    conn = get_db_connection(row_factory=sqlite3.Row)
+    row = conn.execute(
+        """
+        SELECT id, device_id, comando, comando_id, executado, status, criado_em, respondido_em
+        FROM comandos
+        WHERE comando_id = ?
+        ORDER BY id DESC
+        LIMIT 1
+        """,
+        (comando_id.strip().lower(),),
+    ).fetchone()
+    conn.close()
+    if not row:
+        return None
+    return {
+        "id": row["id"],
+        "device_id": row["device_id"],
+        "comando": row["comando"],
+        "comando_id": row["comando_id"],
+        "executado": bool(row["executado"]),
+        "status": row["status"],
+        "criado_em": row["criado_em"],
+        "respondido_em": row["respondido_em"],
+    }
+
+
 def verificar_cep_dispositivo_em_outra_conta(cursor, device_id: str, usuario_id: int) -> bool:
     """Retorna True se outra conta ativa já vinculou este device_id a um CEP no mapa."""
     dono_mapa = cursor.execute(
@@ -281,8 +388,7 @@ def salvar_leitura_no_banco(device_id, dados):
     if not _telemetria_tem_sensor_valido(dados):
         return False
 
-    conn = sqlite3.connect(DB_FILE)
-    conn.row_factory = sqlite3.Row
+    conn = get_db_connection(row_factory=sqlite3.Row)
     cursor = conn.cursor()
 
     dispositivo_ativo = cursor.execute(
@@ -354,8 +460,7 @@ def sincronizar_unidade_mapa(device_id: str, dados: dict):
     if not _telemetria_tem_sensor_valido(dados):
         return
 
-    conn = sqlite3.connect(DB_FILE)
-    conn.row_factory = sqlite3.Row
+    conn = get_db_connection(row_factory=sqlite3.Row)
     cursor = conn.cursor()
 
     unidade = cursor.execute(
@@ -418,7 +523,7 @@ def sincronizar_unidade_mapa(device_id: str, dados: dict):
 
 def _salvar_cache_mananciais_db(data_referencia: str, sistemas: list):
     agora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    conn = sqlite3.connect(DB_FILE)
+    conn = get_db_connection()
     cursor = conn.cursor()
     cursor.execute(
         """
@@ -432,8 +537,7 @@ def _salvar_cache_mananciais_db(data_referencia: str, sistemas: list):
 
 
 def _ler_cache_mananciais_db():
-    conn = sqlite3.connect(DB_FILE)
-    conn.row_factory = sqlite3.Row
+    conn = get_db_connection(row_factory=sqlite3.Row)
     row = conn.execute(
         "SELECT data_referencia, atualizado_em, sistemas_json FROM cache_mananciais WHERE id = 1"
     ).fetchone()

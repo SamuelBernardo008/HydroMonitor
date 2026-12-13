@@ -2,6 +2,7 @@
 import random
 import re
 import sqlite3
+import uuid
 from datetime import datetime, timedelta
 
 import paho.mqtt.client as mqtt
@@ -9,15 +10,41 @@ import requests as http_requests
 from flask import Blueprint, jsonify, request
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from config import DB_FILE, GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET, PROFUNDIDADE_PADRAO_CM, PROFUNDIDADE_MIN_CM, PROFUNDIDADE_MAX_CM, MQTT_TOPIC_PREFIX, ZONAS_SP_VALIDAS
-from database import verificar_cep_dispositivo_em_outra_conta, calcular_percentual_reservatorio, _salvar_cache_mananciais_db
+from config import (
+    GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET,
+    PROFUNDIDADE_PADRAO_CM, PROFUNDIDADE_MIN_CM, PROFUNDIDADE_MAX_CM,
+    MQTT_TOPIC_PREFIX, ZONAS_SP_VALIDAS, COMANDO_ACK_TIMEOUT_S,
+)
+from database import (
+    get_db_connection,
+    registrar_comando_enviado,
+    obter_comando_por_id,
+    verificar_cep_dispositivo_em_outra_conta,
+    calcular_percentual_reservatorio,
+    _salvar_cache_mananciais_db,
+)
 from services import mqtt as mqtt_service
 from services import mapa as mapa_service
-from services.auth import serializer, autenticar_ou_criar_usuario_social, enviar_email_codigo
+from services.auth import (
+    serializer,
+    obter_usuario_autenticado,
+    autenticar_ou_criar_usuario_social,
+    enviar_email_codigo,
+)
 from services.mqtt import obter_status_mqtt_dispositivo
 from services.mapa import classificar_zona_por_cep_sp, obter_mananciais_rmsp
 
 api = Blueprint("api", __name__)
+
+
+def _mesmo_usuario(valor_recebido, auth_user_id: int) -> bool:
+    """Confere se um usuario_id opcional enviado pelo cliente coincide com o token."""
+    if valor_recebido is None or valor_recebido == "":
+        return True
+    try:
+        return int(valor_recebido) == int(auth_user_id)
+    except (TypeError, ValueError):
+        return False
 
 
 # ==========================================
@@ -37,8 +64,7 @@ def _serializar_dispositivo(row):
 
 @api.route("/api/dispositivos-fabrica", methods=["GET"])
 def listar_dispositivos_fabrica():
-    conn = sqlite3.connect(DB_FILE)
-    conn.row_factory = sqlite3.Row
+    conn = get_db_connection(row_factory=sqlite3.Row)
     rows = conn.execute(
         """
         SELECT df.device_id, df.modelo, df.lote, u.zona AS zona_vinculada, u.bairro AS bairro_vinculado
@@ -53,12 +79,17 @@ def listar_dispositivos_fabrica():
 
 @api.route("/api/dispositivos", methods=["GET"])
 def listar_dispositivos():
-    usuario_id = request.args.get("usuario_id", type=int)
-    if not usuario_id:
-        return jsonify({"dispositivos": []}), 200
+    auth_user = obter_usuario_autenticado()
+    if not auth_user:
+        return jsonify({"erro": "Sessão inválida ou expirada. Faça login novamente."}), 401
 
-    conn = sqlite3.connect(DB_FILE)
-    conn.row_factory = sqlite3.Row
+    usuario_param = request.args.get("usuario_id")
+    if not _mesmo_usuario(usuario_param, auth_user["user_id"]):
+        return jsonify({"erro": "Acesso negado aos dispositivos de outra conta."}), 403
+
+    usuario_id = int(auth_user["user_id"])
+
+    conn = get_db_connection(row_factory=sqlite3.Row)
     rows = conn.execute(
         """
         SELECT id, device_id, apelido, profundidade_cm, conectado, criado_em
@@ -77,8 +108,15 @@ def listar_dispositivos():
 
 @api.route("/api/dispositivos", methods=["POST"])
 def cadastrar_dispositivo():
+    auth_user = obter_usuario_autenticado()
+    if not auth_user:
+        return jsonify({"erro": "Sessão inválida ou expirada. Faça login novamente."}), 401
+
     dados = request.get_json(silent=True) or {}
-    usuario_id = dados.get("usuario_id")
+    if not _mesmo_usuario(dados.get("usuario_id"), auth_user["user_id"]):
+        return jsonify({"erro": "Acesso negado para cadastrar dispositivo em outra conta."}), 403
+
+    usuario_id = int(auth_user["user_id"])
     device_id = (dados.get("device_id") or "").strip().upper()
     apelido = (dados.get("apelido") or "").strip() or f"Reservatório ({device_id})"
 
@@ -92,14 +130,13 @@ def cadastrar_dispositivo():
     except (TypeError, ValueError):
         profundidade_cm = PROFUNDIDADE_PADRAO_CM
 
-    if not usuario_id or not device_id:
+    if not device_id:
         return jsonify({"erro": "Informe o ID do dispositivo."}), 400
 
     if profundidade_cm < PROFUNDIDADE_MIN_CM or profundidade_cm > PROFUNDIDADE_MAX_CM:
         profundidade_cm = PROFUNDIDADE_PADRAO_CM
 
-    conn = sqlite3.connect(DB_FILE)
-    conn.row_factory = sqlite3.Row
+    conn = get_db_connection(row_factory=sqlite3.Row)
     cursor = conn.cursor()
 
     existe_fabrica = cursor.execute(
@@ -157,16 +194,19 @@ def cadastrar_dispositivo():
 
 @api.route("/api/dispositivos/<path:device_id>/conexao", methods=["PATCH"])
 def alternar_conexao_dispositivo(device_id):
+    auth_user = obter_usuario_autenticado()
+    if not auth_user:
+        return jsonify({"erro": "Sessão inválida ou expirada. Faça login novamente."}), 401
+
     dados = request.get_json(silent=True) or {}
-    usuario_id = dados.get("usuario_id")
+    if not _mesmo_usuario(dados.get("usuario_id"), auth_user["user_id"]):
+        return jsonify({"erro": "Acesso negado ao dispositivo de outra conta."}), 403
+
+    usuario_id = int(auth_user["user_id"])
     conectado = bool(dados.get("conectado"))
     device_id = device_id.strip().upper()
 
-    if not usuario_id:
-        return jsonify({"erro": "usuario_id é obrigatório."}), 400
-
-    conn = sqlite3.connect(DB_FILE)
-    conn.row_factory = sqlite3.Row
+    conn = get_db_connection(row_factory=sqlite3.Row)
     cursor = conn.cursor()
 
     if conectado:
@@ -204,8 +244,15 @@ def alternar_conexao_dispositivo(device_id):
 
 @api.route("/api/dispositivos/<path:device_id>/profundidade", methods=["PATCH"])
 def atualizar_profundidade_dispositivo(device_id):
+    auth_user = obter_usuario_autenticado()
+    if not auth_user:
+        return jsonify({"erro": "Sessão inválida ou expirada. Faça login novamente."}), 401
+
     dados = request.get_json(silent=True) or {}
-    usuario_id = dados.get("usuario_id")
+    if not _mesmo_usuario(dados.get("usuario_id"), auth_user["user_id"]):
+        return jsonify({"erro": "Acesso negado ao dispositivo de outra conta."}), 403
+
+    usuario_id = int(auth_user["user_id"])
     device_id = device_id.strip().upper()
 
     try:
@@ -213,11 +260,10 @@ def atualizar_profundidade_dispositivo(device_id):
     except (TypeError, ValueError):
         return jsonify({"erro": "Profundidade inválida."}), 400
 
-    if not usuario_id or profundidade_cm < PROFUNDIDADE_MIN_CM or profundidade_cm > PROFUNDIDADE_MAX_CM:
+    if profundidade_cm < PROFUNDIDADE_MIN_CM or profundidade_cm > PROFUNDIDADE_MAX_CM:
         return jsonify({"erro": f"Dados inválidos (profundidade entre {PROFUNDIDADE_MIN_CM} e {PROFUNDIDADE_MAX_CM} cm)."}), 400
 
-    conn = sqlite3.connect(DB_FILE)
-    conn.row_factory = sqlite3.Row
+    conn = get_db_connection(row_factory=sqlite3.Row)
     cursor = conn.cursor()
 
     vinculo = cursor.execute(
@@ -257,13 +303,17 @@ def atualizar_profundidade_dispositivo(device_id):
 
 @api.route("/api/dispositivos/<path:device_id>", methods=["DELETE"])
 def excluir_dispositivo(device_id):
-    usuario_id = request.args.get("usuario_id", type=int)
+    auth_user = obter_usuario_autenticado()
+    if not auth_user:
+        return jsonify({"erro": "Sessão inválida ou expirada. Faça login novamente."}), 401
+
+    if not _mesmo_usuario(request.args.get("usuario_id"), auth_user["user_id"]):
+        return jsonify({"erro": "Acesso negado ao dispositivo de outra conta."}), 403
+
+    usuario_id = int(auth_user["user_id"])
     device_id = device_id.strip().upper()
 
-    if not usuario_id:
-        return jsonify({"erro": "usuario_id é obrigatório."}), 400
-
-    conn = sqlite3.connect(DB_FILE)
+    conn = get_db_connection()
     cursor = conn.cursor()
     cursor.execute(
         "DELETE FROM dispositivos WHERE usuario_id = ? AND UPPER(device_id) = ?",
@@ -306,7 +356,7 @@ def register():
     agora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
     try:
-        conn = sqlite3.connect(DB_FILE)
+        conn = get_db_connection()
         cursor = conn.cursor()
         cursor.execute(
             "INSERT INTO usuarios (nome, email, senha_hash, criado_em) VALUES (?, ?, ?, ?)",
@@ -330,8 +380,7 @@ def login():
     if not email or not senha:
         return jsonify({"erro": "Informe e-mail e senha."}), 400
 
-    conn = sqlite3.connect(DB_FILE)
-    conn.row_factory = sqlite3.Row
+    conn = get_db_connection(row_factory=sqlite3.Row)
     usuario = conn.execute(
         "SELECT id, nome, email, senha_hash, foto_url FROM usuarios WHERE email = ?",
         (email,),
@@ -356,8 +405,14 @@ def login():
 
 @api.route("/api/usuarios/<int:usuario_id>", methods=["GET"])
 def obter_perfil_usuario(usuario_id):
-    conn = sqlite3.connect(DB_FILE)
-    conn.row_factory = sqlite3.Row
+    auth_user = obter_usuario_autenticado()
+    if not auth_user:
+        return jsonify({"erro": "Sessão inválida ou expirada. Faça login novamente."}), 401
+
+    if int(usuario_id) != int(auth_user["user_id"]):
+        return jsonify({"erro": "Acesso negado ao perfil de outro usuário."}), 403
+
+    conn = get_db_connection(row_factory=sqlite3.Row)
     usuario = conn.execute(
         "SELECT id, nome, email, foto_url FROM usuarios WHERE id = ?",
         (usuario_id,),
@@ -379,6 +434,13 @@ def obter_perfil_usuario(usuario_id):
 
 @api.route("/api/usuarios/<int:usuario_id>/perfil", methods=["PATCH"])
 def atualizar_perfil_usuario(usuario_id):
+    auth_user = obter_usuario_autenticado()
+    if not auth_user:
+        return jsonify({"erro": "Sessão inválida ou expirada. Faça login novamente."}), 401
+
+    if int(usuario_id) != int(auth_user["user_id"]):
+        return jsonify({"erro": "Você só pode editar o seu próprio perfil."}), 403
+
     dados = request.get_json(silent=True) or {}
     campos = []
     valores = []
@@ -417,8 +479,7 @@ def atualizar_perfil_usuario(usuario_id):
 
     valores.append(usuario_id)
 
-    conn = sqlite3.connect(DB_FILE)
-    conn.row_factory = sqlite3.Row
+    conn = get_db_connection(row_factory=sqlite3.Row)
     cursor = conn.cursor()
     cursor.execute(
         f"UPDATE usuarios SET {', '.join(campos)} WHERE id = ?",
@@ -455,8 +516,7 @@ def forgot_password():
     if not email:
         return jsonify({"erro": "Informe o e-mail cadastrado."}), 400
 
-    conn = sqlite3.connect(DB_FILE)
-    conn.row_factory = sqlite3.Row
+    conn = get_db_connection(row_factory=sqlite3.Row)
     usuario = conn.execute(
         "SELECT id, nome FROM usuarios WHERE email = ?",
         (email,),
@@ -504,8 +564,7 @@ def reset_password():
             "erro": "Preencha o código de 6 dígitos e uma nova senha com pelo menos 6 caracteres."
         }), 400
 
-    conn = sqlite3.connect(DB_FILE)
-    conn.row_factory = sqlite3.Row
+    conn = get_db_connection(row_factory=sqlite3.Row)
     registro = conn.execute(
         """
         SELECT id, codigo, expira_em
@@ -651,12 +710,25 @@ def auth_github():
 
 @api.route("/api/historico", methods=["GET"])
 def get_historico():
+    auth_user = obter_usuario_autenticado()
+    if not auth_user:
+        return jsonify({"erro": "Sessão inválida ou expirada. Faça login novamente."}), 401
+
     device_id = (request.args.get("device_id") or "").strip().upper()
     if not device_id:
         return jsonify({"atual": None, "historico": []}), 200
 
-    conn = sqlite3.connect(DB_FILE)
+    conn = get_db_connection()
     cursor = conn.cursor()
+
+    vinculado = cursor.execute(
+        "SELECT 1 FROM dispositivos WHERE usuario_id = ? AND UPPER(device_id) = ? LIMIT 1",
+        (int(auth_user["user_id"]), device_id),
+    ).fetchone()
+    if not vinculado:
+        conn.close()
+        return jsonify({"erro": "Dispositivo não vinculado à sua conta."}), 403
+
     cursor.execute(
         """
         SELECT id, timestamp, distancia_cm, luz, nivel, alarme_silenciado, modo_manual, servo_angulo
@@ -688,7 +760,11 @@ def get_historico():
 
 @api.route("/api/comandos", methods=["POST"])
 def enviar_comando():
-    dados = request.get_json() or {}
+    auth_user = obter_usuario_autenticado()
+    if not auth_user:
+        return jsonify({"erro": "Sessão inválida ou expirada. Faça login novamente."}), 401
+
+    dados = request.get_json(silent=True) or {}
     comando = (dados.get("comando") or "").strip().upper()
     device_id = (dados.get("device_id") or "HS-001").strip().upper()
 
@@ -702,25 +778,90 @@ def enviar_comando():
     elif comando not in {"MUTE", "SERVO"}:
         return jsonify({"erro": "Comando inválido"}), 400
 
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    vinculado = cursor.execute(
+        "SELECT 1 FROM dispositivos WHERE usuario_id = ? AND UPPER(device_id) = ? LIMIT 1",
+        (int(auth_user["user_id"]), device_id),
+    ).fetchone()
+    conn.close()
+
+    if not vinculado:
+        return jsonify({"erro": "Você não tem permissão para enviar comandos a este dispositivo."}), 403
+
     if mqtt_service.mqtt_client_global is None or not mqtt_service.mqtt_client_global.is_connected():
         return jsonify({"erro": "Cliente MQTT do servidor ainda está conectando ao broker."}), 503
 
     topico_destino = f"{MQTT_TOPIC_PREFIX}/{device_id}/comandos"
-    info = mqtt_service.mqtt_client_global.publish(topico_destino, payload=comando, qos=1)
+
+    # PROFUNDIDADE:<cm> mantém o protocolo legado confirmado via telemetria
+    if comando.startswith("PROFUNDIDADE:"):
+        info = mqtt_service.mqtt_client_global.publish(topico_destino, payload=comando, qos=1)
+        if info.rc != mqtt.MQTT_ERR_SUCCESS:
+            return jsonify({"erro": f"Falha ao publicar comando MQTT (rc={info.rc})"}), 502
+        return jsonify({
+            "status": "ok",
+            "device_id": device_id,
+            "comando": comando,
+            "ack_status": "confirmado_por_telemetria",
+        }), 201
+
+    # MUTE e SERVO usam identificador hexadecimal de 32 caracteres para deduplicação e ACK
+    comando_id = uuid.uuid4().hex
+    payload_mqtt = f"{comando_id}|{comando}"
+
+    registrar_comando_enviado(device_id, comando, comando_id)
+    mqtt_service.preparar_espera_ack(comando_id)
+
+    info = mqtt_service.mqtt_client_global.publish(topico_destino, payload=payload_mqtt, qos=1)
     if info.rc != mqtt.MQTT_ERR_SUCCESS:
+        mqtt_service.aguardar_ack_comando(comando_id, timeout_s=0.0)
         return jsonify({"erro": f"Falha ao publicar comando MQTT (rc={info.rc})"}), 502
 
-    if comando in {"MUTE", "SERVO"}:
-        conn = sqlite3.connect(DB_FILE)
-        cursor = conn.cursor()
-        cursor.execute(
-            "INSERT INTO comandos (device_id, comando, executado) VALUES (?, ?, 1)",
-            (device_id, comando),
-        )
-        conn.commit()
-        conn.close()
+    ack_status = mqtt_service.aguardar_ack_comando(comando_id, timeout_s=COMANDO_ACK_TIMEOUT_S)
 
-    return jsonify({"status": "ok", "device_id": device_id, "comando": comando}), 201
+    if ack_status == "recusado":
+        return jsonify({
+            "erro": "Comando recusado pelo dispositivo (proteção ativa ou falha de leitura).",
+            "status": "recusado",
+            "ack_status": "recusado",
+            "confirmado": False,
+            "comando_id": comando_id,
+            "device_id": device_id,
+            "comando": comando,
+        }), 409
+
+    return jsonify({
+        "status": "ok",
+        "ack_status": ack_status or "pendente",
+        "confirmado": ack_status == "executado",
+        "comando_id": comando_id,
+        "device_id": device_id,
+        "comando": comando,
+    }), 201
+
+
+@api.route("/api/comandos/<comando_id>", methods=["GET"])
+def consultar_status_comando(comando_id):
+    auth_user = obter_usuario_autenticado()
+    if not auth_user:
+        return jsonify({"erro": "Sessão inválida ou expirada. Faça login novamente."}), 401
+
+    registro = obter_comando_por_id(comando_id)
+    if not registro:
+        return jsonify({"erro": "Comando não encontrado."}), 404
+
+    conn = get_db_connection()
+    vinculado = conn.execute(
+        "SELECT 1 FROM dispositivos WHERE usuario_id = ? AND UPPER(device_id) = ? LIMIT 1",
+        (int(auth_user["user_id"]), registro["device_id"]),
+    ).fetchone()
+    conn.close()
+
+    if not vinculado:
+        return jsonify({"erro": "Acesso negado a este comando."}), 403
+
+    return jsonify({"comando": registro}), 200
 
 
 # ==========================================
@@ -789,8 +930,15 @@ def consultar_cep_sp(cep):
 
 @api.route("/api/unidades", methods=["POST"])
 def cadastrar_unidade_sp():
+    auth_user = obter_usuario_autenticado()
+    if not auth_user:
+        return jsonify({"erro": "Faça login para vincular um dispositivo ao mapa."}), 401
+
     dados = request.get_json(silent=True) or {}
-    usuario_id = dados.get("usuario_id")
+    if not _mesmo_usuario(dados.get("usuario_id"), auth_user["user_id"]):
+        return jsonify({"erro": "Acesso negado para vincular unidades em outra conta."}), 403
+
+    usuario_id = int(auth_user["user_id"])
     device_id = (dados.get("device_id") or "").strip().upper()
     tipo_imovel = (dados.get("tipo_imovel") or "Residencial").strip()
     cep = (dados.get("cep") or "").strip()
@@ -798,15 +946,11 @@ def cadastrar_unidade_sp():
     bairro = (dados.get("bairro") or "").strip()
     zona = (dados.get("zona") or "").strip()
 
-    if not usuario_id:
-        return jsonify({"erro": "Faça login para vincular um dispositivo ao mapa."}), 401
-
     cep_digitos = re.sub(r"\D", "", cep)
     if not device_id or len(cep_digitos) != 8 or not bairro or zona not in ZONAS_SP_VALIDAS:
         return jsonify({"erro": "Selecione um dispositivo conectado e um CEP válido de São Paulo."}), 400
 
-    conn = sqlite3.connect(DB_FILE)
-    conn.row_factory = sqlite3.Row
+    conn = get_db_connection(row_factory=sqlite3.Row)
     cursor = conn.cursor()
 
     # No mapa 3D, cada aparelho físico pode ter apenas 1 localização (CEP) cadastrada por vez
@@ -914,14 +1058,18 @@ def cadastrar_unidade_sp():
 
 @api.route("/api/unidades/<int:unidade_id>", methods=["DELETE"])
 def excluir_unidade_sp(unidade_id):
-    dados = request.get_json(silent=True) or {}
-    usuario_id = request.args.get("usuario_id", type=int) or dados.get("usuario_id")
-
-    if not usuario_id:
+    auth_user = obter_usuario_autenticado()
+    if not auth_user:
         return jsonify({"erro": "Identificação da conta obrigatória para excluir."}), 401
 
-    conn = sqlite3.connect(DB_FILE)
-    conn.row_factory = sqlite3.Row
+    dados = request.get_json(silent=True) or {}
+    usuario_informado = request.args.get("usuario_id", type=int) or dados.get("usuario_id")
+    if not _mesmo_usuario(usuario_informado, auth_user["user_id"]):
+        return jsonify({"erro": "Você só pode excluir dispositivos vinculados à sua própria conta."}), 403
+
+    usuario_id = int(auth_user["user_id"])
+
+    conn = get_db_connection(row_factory=sqlite3.Row)
     cursor = conn.cursor()
 
     unidade = cursor.execute(
@@ -959,6 +1107,10 @@ def excluir_unidade_sp(unidade_id):
 @api.route("/api/public/mananciais", methods=["GET", "POST"])
 def api_publica_mananciais():
     if request.method == "POST":
+        auth_user = obter_usuario_autenticado()
+        if not auth_user:
+            return jsonify({"erro": "Autenticação obrigatória para atualizar o boletim."}), 401
+
         dados = request.get_json(silent=True) or {}
         sistemas = dados.get("sistemas") or []
         data_ref = dados.get("data_referencia") or datetime.now().strftime("%Y-%m-%d")
@@ -980,8 +1132,10 @@ def api_publica_abastecimento():
     forcar_sabesp = request.args.get("refresh") == "1"
     usuario_solicitante = request.args.get("usuario_id", type=int)
 
-    conn = sqlite3.connect(DB_FILE)
-    conn.row_factory = sqlite3.Row
+    auth_user = obter_usuario_autenticado()
+    usuario_autenticado_id = int(auth_user["user_id"]) if auth_user else None
+
+    conn = get_db_connection(row_factory=sqlite3.Row)
 
     rows = conn.execute(
         """
@@ -1023,9 +1177,10 @@ def api_publica_abastecimento():
         if z in agrupado:
             mqtt_online = obter_status_mqtt_dispositivo(r["device_id"])
             eh_proprietario = bool(
-                usuario_solicitante is not None
+                usuario_autenticado_id is not None
+                and (usuario_solicitante is None or int(usuario_solicitante) == usuario_autenticado_id)
                 and r["usuario_id"] is not None
-                and int(r["usuario_id"]) == int(usuario_solicitante)
+                and int(r["usuario_id"]) == usuario_autenticado_id
             )
             cep_bruto = r["cep"] or ""
             cep_mascarado = f"{cep_bruto[:5]}-***" if len(cep_bruto) >= 5 else "***"
