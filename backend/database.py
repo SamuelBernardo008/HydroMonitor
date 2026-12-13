@@ -388,12 +388,14 @@ def salvar_leitura_no_banco(device_id, dados):
     if not _telemetria_tem_sensor_valido(dados):
         return False
 
+    device_id_norm = str(device_id).strip().upper()
+
     conn = get_db_connection(row_factory=sqlite3.Row)
     cursor = conn.cursor()
 
     dispositivo_ativo = cursor.execute(
-        "SELECT id FROM dispositivos WHERE device_id = ? AND conectado = 1 LIMIT 1",
-        (device_id,),
+        "SELECT id FROM dispositivos WHERE UPPER(device_id) = ? AND conectado = 1 LIMIT 1",
+        (device_id_norm,),
     ).fetchone()
 
     if not dispositivo_ativo:
@@ -411,11 +413,11 @@ def salvar_leitura_no_banco(device_id, dados):
         """
         SELECT distancia_cm, luz, nivel, alarme_silenciado, modo_manual, servo_angulo
         FROM leituras
-        WHERE device_id = ?
+        WHERE UPPER(device_id) = ?
         ORDER BY id DESC
         LIMIT 1
         """,
-        (device_id,),
+        (device_id_norm,),
     ).fetchone()
 
     if not houve_mudanca_brusca(
@@ -437,7 +439,7 @@ def salvar_leitura_no_banco(device_id, dados):
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
-            device_id,
+            device_id_norm,
             agora,
             nova_distancia,
             nova_luz,
