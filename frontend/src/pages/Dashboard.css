@@ -854,6 +854,64 @@ body,
   box-shadow: 0 8px 22px -6px rgba(255, 46, 147, 0.75);
 }
 
+/* Retorno de confirmação (ACK) dos comandos MQTT */
+.cmd-ack-status {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 0.52rem 0.85rem;
+  border-radius: 12px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.35;
+  text-align: center;
+  animation: userDropdownFade 0.18s ease-out;
+}
+
+.cmd-ack-status svg {
+  flex-shrink: 0;
+}
+
+.cmd-ack-spin {
+  animation: cmdAckSpin 0.9s linear infinite;
+}
+
+@keyframes cmdAckSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.cmd-ack-enviando {
+  background: rgba(14, 165, 233, 0.18);
+  border: 1px solid rgba(125, 211, 252, 0.55);
+  color: #cfe6ff;
+}
+
+.cmd-ack-executado {
+  background: rgba(0, 245, 212, 0.16);
+  border: 1px solid rgba(0, 245, 212, 0.65);
+  color: #9effef;
+}
+
+.cmd-ack-recusado,
+.cmd-ack-erro {
+  background: rgba(255, 46, 147, 0.22);
+  border: 1px solid rgba(255, 115, 182, 0.75);
+  color: #ffd1e6;
+}
+
+.cmd-ack-pendente {
+  background: rgba(245, 158, 11, 0.22);
+  border: 1px solid rgba(251, 191, 36, 0.75);
+  color: #fde047;
+}
+
 /* Gráfico */
 .chart-card {
   grid-column: span 8;
@@ -1680,6 +1738,46 @@ tbody tr:hover {
   color: var(--danger-text);
 }
 
+[data-theme="dark"] .cmd-ack-enviando,
+[data-theme="light"] .cmd-ack-enviando,
+[data-theme="contrast"] .cmd-ack-enviando,
+[data-theme="comfort"] .cmd-ack-enviando {
+  background: var(--subcard-bg);
+  border-color: var(--subcard-border);
+  color: var(--text-secondary);
+}
+
+[data-theme="dark"] .cmd-ack-executado,
+[data-theme="light"] .cmd-ack-executado,
+[data-theme="contrast"] .cmd-ack-executado,
+[data-theme="comfort"] .cmd-ack-executado {
+  background: var(--ok-bg);
+  border-color: var(--ok-border);
+  color: var(--ok-text);
+}
+
+[data-theme="dark"] .cmd-ack-recusado,
+[data-theme="light"] .cmd-ack-recusado,
+[data-theme="contrast"] .cmd-ack-recusado,
+[data-theme="comfort"] .cmd-ack-recusado,
+[data-theme="dark"] .cmd-ack-erro,
+[data-theme="light"] .cmd-ack-erro,
+[data-theme="contrast"] .cmd-ack-erro,
+[data-theme="comfort"] .cmd-ack-erro {
+  background: var(--danger-bg);
+  border-color: var(--danger-border);
+  color: var(--danger-text);
+}
+
+[data-theme="dark"] .cmd-ack-pendente,
+[data-theme="light"] .cmd-ack-pendente,
+[data-theme="contrast"] .cmd-ack-pendente,
+[data-theme="comfort"] .cmd-ack-pendente {
+  background: var(--mid-bg);
+  border-color: var(--mid-border);
+  color: var(--mid-text);
+}
+
 [data-theme="dark"] .tank-container,
 [data-theme="light"] .tank-container,
 [data-theme="contrast"] .tank-container,
@@ -2326,6 +2424,8 @@ tbody tr:hover {
   .tank-wrapper.tank-3d .wave, .tank-wrapper.tank-3d .bubble { animation: none; }
   .tank-wrapper.tank-3d .bubble { display: none; }
   .tank-wrapper.tank-3d .tank-water, .tank-wrapper.tank-3d .tank-lid { transition: none; }
+  .cmd-ack-status { animation: none; }
+  .cmd-ack-spin { animation: none; }
 }
 
 

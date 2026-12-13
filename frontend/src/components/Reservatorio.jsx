@@ -1,5 +1,12 @@
 import { DISTANCIA_CHEIO_CM } from "../config";
-import { BellOff, Settings } from "lucide-react";
+import {
+  BellOff,
+  Settings,
+  Loader2,
+  CheckCircle2,
+  XCircle,
+  Clock,
+} from "lucide-react";
 
 export default function Reservatorio({
   bannerClasse,
@@ -12,6 +19,8 @@ export default function Reservatorio({
   mqttConectado,
   dispositivoAtivo,
   enviarComando,
+  enviandoComando = false,
+  statusComando = null,
   telemetria,
   tampaAberta,
 }) {
@@ -91,7 +100,11 @@ export default function Reservatorio({
           {/* Camadas de vidro 3D cilíndrico */}
           <div className="tank-glass-rim" aria-hidden="true" />
           <div className="tank-glass-specular" aria-hidden="true" />
-          <span className="tank-percent">{percent == null ? "--%" : `${telemetria?.protecao_ativa && telemetria.distancia_cm < DISTANCIA_CHEIO_CM ? "≈" : ""}${percent}%`}</span>
+          <span className="tank-percent">
+            {percent == null
+              ? "--%"
+              : `${telemetria?.protecao_ativa && telemetria.distancia_cm < DISTANCIA_CHEIO_CM ? "≈" : ""}${percent}%`}
+          </span>
         </div>
       </div>
 
@@ -102,14 +115,16 @@ export default function Reservatorio({
 
       {telemetria?.protecao_ativa && (
         <div className="alert-banner alert-warn" role="status">
-          <span>Proteção contra transbordamento: abaixo de 4 cm a leitura pode ser imprecisa. A abertura da saída foi comandada e o controle manual permanece bloqueado até a recuperação do sensor.</span>
+          <span>
+            Proteção contra transbordamento: abaixo de 4 cm a leitura pode ser imprecisa. A abertura da saída foi comandada e o controle manual permanece bloqueado até a recuperação do sensor.
+          </span>
         </div>
       )}
 
       <div className="btn-group">
         <button
           className="btn btn-mute"
-          disabled={!mqttConectado || !dispositivoAtivo}
+          disabled={!mqttConectado || !dispositivoAtivo || enviandoComando}
           onClick={() => enviarComando("MUTE")}
         >
           <BellOff size={17} />
@@ -117,13 +132,36 @@ export default function Reservatorio({
         </button>
         <button
           className="btn btn-servo"
-          disabled={!mqttConectado || !dispositivoAtivo || !telemetria?.sensor_valido || telemetria?.protecao_ativa}
+          disabled={
+            !mqttConectado ||
+            !dispositivoAtivo ||
+            !telemetria?.sensor_valido ||
+            telemetria?.protecao_ativa ||
+            enviandoComando
+          }
           onClick={() => enviarComando("SERVO")}
         >
           <Settings size={17} />
           <span>Válvula</span>
         </button>
       </div>
+
+      {statusComando && (
+        <div
+          className={`cmd-ack-status cmd-ack-${statusComando.estado}`}
+          role="status"
+          aria-live="polite"
+        >
+          {statusComando.estado === "enviando" && (
+            <Loader2 size={16} className="cmd-ack-spin" />
+          )}
+          {statusComando.estado === "executado" && <CheckCircle2 size={16} />}
+          {(statusComando.estado === "recusado" ||
+            statusComando.estado === "erro") && <XCircle size={16} />}
+          {statusComando.estado === "pendente" && <Clock size={16} />}
+          <span>{statusComando.mensagem}</span>
+        </div>
+      )}
     </section>
   );
 }

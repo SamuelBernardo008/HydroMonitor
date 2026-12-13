@@ -123,9 +123,15 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
   const { telemetria, setTelemetria, mqttConectado, ultimaHora } = useMQTT(dispositivoAtivo);
   const { historico, setHistorico, carregarHistorico } = useHistorico(dispositivoAtivo, setServidorAtivo);
   const {
-    dispositivos, enviarComando, handleConectarDispositivo,
-    handleDesconectarDispositivo, handleAdicionarDispositivo,
-    handleAtualizarProfundidade, handleRemoverDispositivo,
+    dispositivos,
+    enviarComando,
+    enviandoComando,
+    statusComando,
+    handleConectarDispositivo,
+    handleDesconectarDispositivo,
+    handleAdicionarDispositivo,
+    handleAtualizarProfundidade,
+    handleRemoverDispositivo,
   } = useDispositivos({
     usuario, dispositivoAtivo, setDispositivoAtivo, mqttConectado,
     setTelemetria, setHistorico, setServidorAtivo, setDrawerAberto,
@@ -515,6 +521,8 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
             mqttConectado={mqttConectado}
             dispositivoAtivo={dispositivoAtivo}
             enviarComando={enviarComando}
+            enviandoComando={enviandoComando}
+            statusComando={statusComando}
             telemetria={telemetria}
             tampaAberta={tampaAberta}
           />
