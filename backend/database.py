@@ -255,8 +255,30 @@ def houve_mudanca_brusca(ultimo_registro, nova_distancia, nova_luz, novo_nivel, 
     return False
 
 
+def _telemetria_tem_sensor_valido(dados: dict) -> bool:
+    """Verifica se a telemetria traz uma medição válida do ultrassônico.
+
+    Mantém compatibilidade com firmwares legados que não enviam `sensor_valido`,
+    seguindo a mesma regra do frontend (`useMQTT.js`).
+    """
+    sensor_valido = dados.get("sensor_valido")
+    if isinstance(sensor_valido, bool):
+        return sensor_valido
+
+    try:
+        nivel = int(dados.get("nivel", 0) or 0)
+        distancia = float(dados.get("distancia_cm", dados.get("distancia", 0)) or 0)
+    except (TypeError, ValueError):
+        return False
+
+    return nivel > 0 and distancia > 0
+
+
 def salvar_leitura_no_banco(device_id, dados):
-    if not device_id:
+    if not device_id or not isinstance(dados, dict):
+        return False
+
+    if not _telemetria_tem_sensor_valido(dados):
         return False
 
     conn = sqlite3.connect(DB_FILE)
@@ -326,7 +348,10 @@ def salvar_leitura_no_banco(device_id, dados):
 
 def sincronizar_unidade_mapa(device_id: str, dados: dict):
     """Atualiza em tempo real o ponto georreferenciado no mapa de São Paulo via telemetria MQTT."""
-    if not device_id:
+    if not device_id or not isinstance(dados, dict):
+        return
+
+    if not _telemetria_tem_sensor_valido(dados):
         return
 
     conn = sqlite3.connect(DB_FILE)
