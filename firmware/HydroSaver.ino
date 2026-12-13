@@ -1,5 +1,5 @@
 // HydroSaver - firmware consolidado em um unico sketch Arduino (.ino).
-// Etapa 6: compativel com os comandos atuais e preparado para ACK futuro.
+// Etapa 8: protocolo ACK completo (MUTE, SERVO e PROFUNDIDADE) + compatibilidade legada.
 #include <Arduino.h>
 
 // ============================================================================
@@ -23,6 +23,7 @@ constexpr char NTP_SERVER[] = "pool.ntp.org";
 constexpr char DEVICE_ID[] = HYDROSAVER_DEVICE_ID;
 constexpr char TOPICO_TELEMETRIA[] = "hydromonitor/" HYDROSAVER_DEVICE_ID "/dados";
 constexpr char TOPICO_COMANDOS[] = "hydromonitor/" HYDROSAVER_DEVICE_ID "/comandos";
+constexpr char TOPICO_ACK[] = "hydromonitor/" HYDROSAVER_DEVICE_ID "/ack";
 constexpr int TRIG = 12, ECHO = 13;
 constexpr int LED_R = 14, LED_G = 18, LED_Y = 19, LED_BRANCO = 5;
 constexpr int SERVO_PIN = 21, BUZZER_PIN = 4;
@@ -96,7 +97,7 @@ namespace Connectivity {
 void begin();
 void processar();
 void confirmarProcessamento();
-// Retorna se a leitura entrou na fila, não se chegou ao broker.
+// Retorna se a leitura entrou na fila, nao se chegou ao broker.
 bool publicarTelemetria(const char* payload);
 }
 
@@ -143,7 +144,7 @@ bool leituraValida() { return valida; }
 bool protecaoAtiva() { return protecao; }
 int lerLuz() { return analogRead(LDR_PIN); }
 float lerDistancia(float profundidade) {
-  // 3. Leitura do Sensor Ultrassônico (mediana de 5 leituras)
+  // Leitura do Sensor Ultrassonico (mediana de 5 leituras)
   float leituras[5];
   int leiturasValidas = 0;
   int ecosMuitoCurtos = 0;
@@ -154,12 +155,12 @@ float lerDistancia(float profundidade) {
     delayMicroseconds(10);
     digitalWrite(TRIG, LOW);
 
-    // Timeout de 30.000 us cobre até ~500 cm (atende caixas grandes até 380 cm)
+    // Timeout de 30.000 us cobre ate ~500 cm (atende caixas grandes ate 380 cm)
     long duracao = pulseIn(ECHO, HIGH, 30000);
     float d = (duracao > 0) ? (duracao * 0.0343) / 2.0 : 0.0;
-    // Tolerância de meia casa decimal no limite inferior (telemetria em 0,1 cm).
+    // Tolerancia de meia casa decimal no limite inferior (telemetria em 0,1 cm).
     // Ex.: 116 us = 1,9894 cm, que deve ser apresentado como 2,0 cm.
-    // Não aceita ausência de eco nem distâncias efetivamente abaixo do limite.
+    // Nao aceita ausencia de eco nem distancias efetivamente abaixo do limite.
     constexpr float DIST_MIN_CM = 2.0f;
     constexpr float TOLERANCIA_CM = 0.05f;
     if (duracao > 0 && d < DIST_MIN_CM - TOLERANCIA_CM) ++ecosMuitoCurtos;
@@ -169,14 +170,14 @@ float lerDistancia(float profundidade) {
     delay(15);
   }
 
-  // Não reutiliza a última distância como se fosse uma nova medição.
-  // Menos de três ecos aceitos: falha; não libera uma proteção já ativa.
+  // Nao reutiliza a ultima distancia como se fosse uma nova medicao.
+  // Menos de tres ecos aceitos: falha; nao libera uma protecao ja ativa.
   valida = leiturasValidas >= 3;
   if (!valida) {
     ciclosSeguros = 0;
-    // Ecos curtos repetidos podem indicar água na zona cega: proteger sem publicar distância fictícia.
+    // Ecos curtos repetidos podem indicar agua na zona cega: proteger sem publicar distancia ficticia.
     if (ecosMuitoCurtos >= 3) protecao = true;
-    return 0.0f; // sentinela legada, nunca representa nível vazio
+    return 0.0f; // sentinela legada, nunca representa nivel vazio
   }
   for (int i = 0; i < leiturasValidas - 1; ++i) {
     for (int j = i + 1; j < leiturasValidas; ++j) {
@@ -185,7 +186,7 @@ float lerDistancia(float profundidade) {
       }
     }
   }
-  // A resolução transmitida é 0,1 cm: use a mesma para o limite de 4 cm.
+  // A resolucao transmitida e 0,1 cm: use a mesma para o limite de 4 cm.
   float dist = roundf(leituras[leiturasValidas / 2] * 10.0f) / 10.0f;
   if (classificarBruto(dist, profundidade) == 0) {
     valida = false;
@@ -242,7 +243,7 @@ Servo meuServo;
 bool alarmeSilenciado = false;
 bool controleManualAtivo = false;
 bool posicaoServoManual = false;
-// Registra bordas mesmo enquanto o loop aguarda o ultrassônico.
+// Registra bordas mesmo enquanto o loop aguarda o ultrassonico.
 struct Botao {
   volatile bool pendente = false;
   bool temUltimo = false;
@@ -278,8 +279,8 @@ int nivelAnterior = -1;
 int anguloServoAnterior = -1;
 bool protecaoAtiva = false;
 bool sensorValido = false;
-// Convenção existente: 0° em nível cheio, 90° em nível crítico.
-// Confirmar no mecanismo físico se 0° abre a saída antes de ligar água.
+// Convencao existente: 0° em nivel cheio, 90° em nivel critico.
+// Confirmar no mecanismo fisico se 0° abre a saida antes de ligar agua.
 
 }
 void begin() {
@@ -298,11 +299,9 @@ void begin() {
   anguloServoAnterior = ANGULO_SAIDA_FECHADA;
   attachInterrupt(digitalPinToInterrupt(BTN_MUTE), cliqueMute, FALLING);
   attachInterrupt(digitalPinToInterrupt(BTN_SERVO), cliqueServo, FALLING);
-
 }
 void atualizarLuz(int leituraLDR) {
   digitalWrite(LED_BRANCO, leituraLDR > LIMIAR_LUZ ? HIGH : LOW);
-
 }
 void lerBotaoMute() {
   if (consumirClique(botaoMute)) {
@@ -318,7 +317,6 @@ void atualizarNivel(int nivelAtual) {
     }
     nivelAnterior = nivelAtual;
   }
-
 }
 void atualizarProtecao(bool protecao, bool valido) {
   if ((protecaoAtiva || !sensorValido) && !protecao && valido) {
@@ -364,13 +362,12 @@ void atualizarAlarme(int nivelAtual) {
     digitalWrite(LED_R, LOW);
     digitalWrite(BUZZER_PIN, LOW);
   }
-
 }
 int atualizarValvula(int nivelAtual) {
   int anguloAlvo = controleManualAtivo ? (posicaoServoManual ? ANGULO_SAIDA_ABERTA : ANGULO_SAIDA_FECHADA) : (nivelAtual == 3 ? ANGULO_SAIDA_FECHADA : ANGULO_SAIDA_ABERTA);
 
-  // Proteção tem precedência sobre modo manual, inclusive sem internet.
-  // Falha sem proteção prévia: mantém último ângulo comandado, sem inventar nível.
+  // Protecao tem precedencia sobre modo manual, inclusive sem internet.
+  // Falha sem protecao previa: mantem ultimo angulo comandado, sem inventar nivel.
   if (protecaoAtiva) anguloAlvo = ANGULO_SAIDA_ABERTA;
   else if (!sensorValido) anguloAlvo = anguloServoAnterior;
   if (anguloAlvo != anguloServoAnterior) {
@@ -444,8 +441,6 @@ bool aplicarProfundidade(float novaProfundidade) {
   Serial.println(" cm");
   return true;
 }
-
-
 }
 
 // ============================================================================
@@ -470,13 +465,14 @@ struct Ack { char id[33]; bool executado; unsigned long geradoEm; };
 QueueHandle_t filaAcks = nullptr;
 Ack ackPendente{};
 bool temAckPendente = false;
-// Deduplicação limitada à sessão atual, sem gravar flash a cada clique.
+// Deduplicacao limitada a sessao atual, sem gravar flash a cada clique.
 Ack acksRecentes[16]{};
 unsigned int proximoAck = 0;
 QueueHandle_t filaComandos = nullptr;
 QueueHandle_t filaTelemetria = nullptr;
 
 void callbackMQTT(char* topic, byte* payload, unsigned int length);
+bool processarProfundidade(const char* texto);
 void executarComando(const Comando& cmd);
 void tarefaRede(void*);
 
@@ -491,9 +487,22 @@ void callbackMQTT(char* topic, byte* payload, unsigned int length) {
   }
 }
 
-// Executada no loop principal: não altera servo nem NVS em outra tarefa.
+bool processarProfundidade(const char* texto) {
+  constexpr char prefixo[] = "PROFUNDIDADE:";
+  const char* inicio = texto + sizeof(prefixo) - 1;
+  char* fim = nullptr;
+  float valor = strtof(inicio, &fim);
+  if (fim != inicio && *fim == '\0' && std::isfinite(valor)) {
+    return Calibration::aplicarProfundidade(valor);
+  }
+  Serial.println("[CALIBRACAO] Valor invalido.");
+  return false;
+}
+
+// Executada no loop principal: nao altera servo nem NVS em outra tarefa.
 void executarComando(const Comando& cmd) {
   if (millis() - cmd.recebidoEm > 5000UL) return;
+  constexpr char prefixoProf[] = "PROFUNDIDADE:";
   const char* separador = strchr(cmd.texto, '|');
   if (separador) {
     if (separador - cmd.texto != 32) return;
@@ -514,15 +523,22 @@ void executarComando(const Comando& cmd) {
     if (strcmp(acao, "MUTE") == 0) {
       Actuators::silenciar();
       ack.executado = true;
+      Serial.println("[MQTT] MUTE processado (com ACK).");
     } else if (strcmp(acao, "SERVO") == 0) {
       ack.executado = Actuators::alternarServoRemoto();
-    } else return;
+      if (ack.executado) Serial.println("[MQTT] SERVO processado (com ACK).");
+    } else if (strncmp(acao, prefixoProf, sizeof(prefixoProf) - 1) == 0) {
+      ack.executado = processarProfundidade(acao);
+    } else {
+      return;
+    }
     acksRecentes[proximoAck++ % 16] = ack;
     ackPendente = ack;
     temAckPendente = true;
     return;
   }
-  // Compatibilidade com o backend atual (etapa 5), ainda sem identificador ACK.
+
+  // Compatibilidade com comandos legados sem identificador ACK.
   if (strcmp(cmd.texto, "MUTE") == 0) {
     Actuators::silenciar();
     Serial.println("[MQTT] MUTE processado.");
@@ -532,17 +548,8 @@ void executarComando(const Comando& cmd) {
     if (Actuators::alternarServoRemoto()) Serial.println("[MQTT] SERVO processado.");
     return;
   }
-  // A calibração mantém o protocolo anterior e a confirmação pela telemetria.
-  constexpr char prefixo[] = "PROFUNDIDADE:";
-  if (strncmp(cmd.texto, prefixo, sizeof(prefixo) - 1) == 0) {
-    const char* inicio = cmd.texto + sizeof(prefixo) - 1;
-    char* fim = nullptr;
-    float valor = strtof(inicio, &fim);
-    if (fim != inicio && *fim == '\0' && std::isfinite(valor)) {
-      Calibration::aplicarProfundidade(valor);
-    } else {
-      Serial.println("[CALIBRACAO] Valor invalido.");
-    }
+  if (strncmp(cmd.texto, prefixoProf, sizeof(prefixoProf) - 1) == 0) {
+    processarProfundidade(cmd.texto);
   }
 }
 
@@ -612,11 +619,15 @@ void tarefaRede(void*) {
       if (pronto && client.connected() && client.loop()) {
         Ack ack{};
         if (xQueueReceive(filaAcks, &ack, 0) == pdPASS && millis() - ack.geradoEm <= 7000UL) {
-          String topico = String(TOPICO_COMANDOS);
-          topico.remove(topico.lastIndexOf('/'));
-          topico += "/ack";
-          String payload = String(ack.id) + "|" + (ack.executado ? "executado" : "recusado");
-          if (!client.publish(topico.c_str(), payload.c_str(), false)) {
+          char payload[48];
+          snprintf(
+              payload,
+              sizeof(payload),
+              "%s|%s",
+              ack.id,
+              ack.executado ? "executado" : "recusado"
+          );
+          if (!client.publish(TOPICO_ACK, payload, false)) {
             Serial.println("[ACK] Falha ao publicar confirmacao.");
           }
         }
@@ -649,14 +660,14 @@ void begin() {
 }
 
 void processar() {
-  // No máximo um comando por ciclo, sem esperar por rede.
+  // No maximo um comando por ciclo, sem esperar por rede.
   Comando cmd{};
   if (filaComandos && xQueueReceive(filaComandos, &cmd, 0) == pdPASS) {
     executarComando(cmd);
   }
 }
 
-// Chamado após atualizar alarme e servo no loop local.
+// Chamado apos atualizar alarme e servo no loop local.
 void confirmarProcessamento() {
   if (!temAckPendente) return;
   temAckPendente = false;
@@ -672,7 +683,7 @@ bool publicarTelemetria(const char* payload) {
   if (strlen(payload) >= sizeof(leitura.json)) return false;
   strcpy(leitura.json, payload);
   leitura.geradaEm = millis();
-  // Fila unitária: guarda só a leitura mais recente, não o histórico offline.
+  // Fila unitaria: guarda so a leitura mais recente, nao o historico offline.
   return xQueueOverwrite(filaTelemetria, &leitura) == pdPASS;
 }
 }
@@ -702,7 +713,6 @@ void publicarSeNecessario(float dist, int leituraLDR, int nivelAtual,
     Serial.println(jsonPayload); // Diagnostico local, mesmo sem rede.
     Connectivity::publicarTelemetria(jsonPayload.c_str());
   }
-
 }
 }
 
