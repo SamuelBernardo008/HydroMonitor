@@ -4,8 +4,7 @@ import { useGoogleLogin } from "@react-oauth/google";
 import "./Auth.css";
 import "../themes.css";
 
-const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5000";
-const GITHUB_CLIENT_ID = import.meta.env.VITE_GITHUB_CLIENT_ID || "";
+import { API_URL, GITHUB_CLIENT_ID } from "../config";
 const THEME_STORAGE_KEY = "hydrosaver-theme";
 
 function solicitarPermissaoNotificacao() {

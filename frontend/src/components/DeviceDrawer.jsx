@@ -20,7 +20,7 @@ import {
 import { ThemeMenu } from "./ThemeMenu";
 import "./DeviceDrawer.css";
 
-const PROFUNDIDADE_PADRAO = 28;
+import { PROFUNDIDADE_PADRAO_CM as PROFUNDIDADE_PADRAO, PROFUNDIDADE_MIN_CM, PROFUNDIDADE_MAX_CM, DISTANCIA_CHEIO_CM } from "../config";
 
 export function DeviceDrawer({
   aberto,
@@ -85,8 +85,8 @@ export function DeviceDrawer({
     if (!Number.isFinite(profundidade)) {
       return { erro: "Informe um valor numérico válido em centímetros." };
     }
-    if (profundidade < 10 || profundidade > 380) {
-      return { erro: "A profundidade da caixa deve ficar entre 10 cm e 380 cm." };
+    if (profundidade < PROFUNDIDADE_MIN_CM || profundidade > PROFUNDIDADE_MAX_CM) {
+      return { erro: `A profundidade da caixa deve ficar entre ${PROFUNDIDADE_MIN_CM} cm e ${PROFUNDIDADE_MAX_CM} cm.` };
     }
     return { profundidade: Math.round(profundidade * 10) / 10 };
   }
@@ -326,8 +326,8 @@ export function DeviceDrawer({
                   <input
                     type="number"
                     className="depth-inline-input"
-                    min="10"
-                    max="380"
+                    min={String(PROFUNDIDADE_MIN_CM)}
+                    max={String(PROFUNDIDADE_MAX_CM)}
                     step="0.5"
                     value={calProfundidade}
                     onChange={(e) => setCalProfundidade(e.target.value)}
@@ -394,7 +394,7 @@ export function DeviceDrawer({
               )}
 
               <p className="device-hint">
-                Aceita de <b>10 cm</b> a <b>380 cm</b> (topo fixo em <b>4 cm</b>).
+                Aceita de <b>{PROFUNDIDADE_MIN_CM} cm</b> a <b>{PROFUNDIDADE_MAX_CM} cm</b> (topo fixo em <b>{DISTANCIA_CHEIO_CM} cm</b>).
               </p>
             </div>
           </section>
@@ -442,8 +442,8 @@ export function DeviceDrawer({
                   <span>Profundidade da caixa (cm)</span>
                   <input
                     type="number"
-                    min="10"
-                    max="380"
+                    min={String(PROFUNDIDADE_MIN_CM)}
+                    max={String(PROFUNDIDADE_MAX_CM)}
                     step="0.5"
                     value={novaProfundidade}
                     onChange={(e) => setNovaProfundidade(e.target.value)}

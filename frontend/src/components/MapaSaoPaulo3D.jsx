@@ -23,7 +23,7 @@ import {
 } from "lucide-react";
 import "./MapaSaoPaulo3D.css";
 
-const API_URL = import.meta.env.VITE_API_URL || "http://192.168.137.71:5000";
+import { API_URL, MAPA_INTERVALO_MS } from "../config";
 
 const ZONAS_GEOMETRIA = [
   {
@@ -386,7 +386,7 @@ export default function MapaSaoPaulo3D({ usuario, onVoltar }) {
     const interval = setInterval(() => {
       carregarDados(false);
       carregarDispositivosConectados();
-    }, 5000);
+    }, MAPA_INTERVALO_MS);
     return () => clearInterval(interval);
   }, [carregarDados, carregarDispositivosConectados]);
 
