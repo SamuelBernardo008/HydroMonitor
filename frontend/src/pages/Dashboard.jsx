@@ -132,7 +132,7 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
   });
 
   const leituraValida = Boolean(
-    telemetria && dispositivoAtivo?.id && telemetria.device_id === dispositivoAtivo.id
+    telemetria?.sensor_valido && dispositivoAtivo?.id && telemetria.device_id === dispositivoAtivo.id
   );
   const {
     notificacoesAtivas,
@@ -382,7 +382,7 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
   const profundidadeAtiva =
     dispositivoAtivo?.profundidade ?? PROFUNDIDADE_PADRAO_CM;
 
-  let percent = 0;
+  let percent = null;
   let NivelIcon = HelpCircle;
   let nivelTexto = "Dispositivo Desconectado";
   let nivelClasse = "level-badge level-0";
@@ -407,11 +407,23 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
       nivelTexto = "Nível CRÍTICO";
       nivelClasse = "level-badge level-3";
     } else {
-      percent = 0;
+      percent = null;
       NivelIcon = HelpCircle;
-      nivelTexto = "Status Indeterminado / Fora do Alcance";
+      nivelTexto = "Falha de leitura do sensor";
       nivelClasse = "level-badge level-0";
     }
+  }
+
+  if (telemetria && !telemetria.sensor_valido) {
+    percent = null;
+    NivelIcon = AlertTriangle;
+    nivelTexto = "Falha de leitura do sensor";
+    nivelClasse = "level-badge level-0";
+  }
+  if (telemetria?.protecao_ativa) {
+    NivelIcon = AlertTriangle;
+    nivelTexto = "Proteção ativa — válvula bloqueada";
+    nivelClasse = "level-badge level-2";
   }
 
   const registrosRecentesPrimeiro = [...historico].reverse();

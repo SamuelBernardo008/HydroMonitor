@@ -56,7 +56,7 @@ export default function PainelDados({
         <div className="card kpi kpi-dist">
           <Ruler size={18} className="kpi-icon" />
           <span>Distância</span>
-          <strong>{telemetria ? `${telemetria.distancia_cm} cm` : "-- cm"}</strong>
+          <strong>{telemetria?.sensor_valido ? `${telemetria.distancia_cm} cm` : "-- cm"}</strong>
           <KpiWaveDecoration id="dist" tone="aqua" />
         </div>
         <div className="card kpi kpi-luz">
@@ -100,7 +100,7 @@ export default function PainelDados({
           <li><Ruler size={15} className="icon-fixed" /><span>Telemetria MQTT</span><b>1 s</b></li>
           <li><Sun size={15} className="icon-fixed" /><span>Tampa aberta acima de</span><b>LDR {LIMIAR_TAMPA_LUZ}</b></li>
           <li><Ruler size={15} className="icon-fixed" /><span>Profundidade da caixa</span><b>{profundidadeAtiva} cm</b></li>
-          <li><BarChart3 size={15} className="icon-fixed" /><span>Capacidade estimada</span><b>{telemetria ? `${percent}%` : "0%"}</b></li>
+          <li><BarChart3 size={15} className="icon-fixed" /><span>Capacidade estimada</span><b>{percent == null ? "--%" : `${percent}%`}</b></li>
         </ul>
         <p className="ops-rule">
           <ShieldCheck size={16} className="icon-fixed" />

@@ -31,6 +31,9 @@ export function useMQTT(dispositivoAtivo) {
       modo_manual: Boolean(data.modo_manual),
       alarme_silenciado: Boolean(data.alarme_silenciado),
       profundidade_cm: data.profundidade_cm ?? null,
+      sensor_valido: typeof data.sensor_valido === "boolean"
+        ? data.sensor_valido : Number(data.nivel) > 0 && Number(data.distancia_cm ?? data.distancia) > 0,
+      protecao_ativa: data.protecao_ativa === true,
     });
     setUltimaHora(new Date().toLocaleTimeString());
   }, []);
