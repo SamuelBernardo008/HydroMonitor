@@ -186,6 +186,7 @@ def init_db():
         )
     """)
 
+    # Preserva todas as unidades vinculadas a dispositivos cadastrados na conta do proprietário
     cursor.execute("""
         DELETE FROM unidades_sp
         WHERE usuario_id IS NULL
@@ -197,7 +198,6 @@ def init_db():
                SELECT 1 FROM dispositivos d
                WHERE d.usuario_id = unidades_sp.usuario_id
                  AND UPPER(d.device_id) = UPPER(unidades_sp.device_id)
-                 AND d.conectado = 1
            )
     """)
 
@@ -363,11 +363,7 @@ def houve_mudanca_brusca(ultimo_registro, nova_distancia, nova_luz, novo_nivel, 
 
 
 def _telemetria_tem_sensor_valido(dados: dict) -> bool:
-    """Verifica se a telemetria traz uma medição válida do ultrassônico.
-
-    Mantém compatibilidade com firmwares legados que não enviam `sensor_valido`,
-    seguindo a mesma regra do frontend (`useMQTT.js`).
-    """
+    """Verifica se a telemetria traz uma medição válida do ultrassônico."""
     sensor_valido = dados.get("sensor_valido")
     if isinstance(sensor_valido, bool):
         return sensor_valido
@@ -393,12 +389,12 @@ def salvar_leitura_no_banco(device_id, dados):
     conn = get_db_connection(row_factory=sqlite3.Row)
     cursor = conn.cursor()
 
-    dispositivo_ativo = cursor.execute(
-        "SELECT id FROM dispositivos WHERE UPPER(device_id) = ? AND conectado = 1 LIMIT 1",
+    dispositivo_cadastrado = cursor.execute(
+        "SELECT id FROM dispositivos WHERE UPPER(device_id) = ? LIMIT 1",
         (device_id_norm,),
     ).fetchone()
 
-    if not dispositivo_ativo:
+    if not dispositivo_cadastrado:
         conn.close()
         return False
 
@@ -472,7 +468,6 @@ def sincronizar_unidade_mapa(device_id: str, dados: dict):
         INNER JOIN dispositivos d
             ON d.usuario_id = u.usuario_id
            AND UPPER(d.device_id) = UPPER(u.device_id)
-           AND d.conectado = 1
         WHERE UPPER(u.device_id) = UPPER(?)
           AND u.cep IS NOT NULL
           AND TRIM(u.cep) != ''
@@ -496,7 +491,7 @@ def sincronizar_unidade_mapa(device_id: str, dados: dict):
 
     if profundidade_cm is None or profundidade_cm <= DISTANCIA_CHEIO_CM:
         disp = cursor.execute(
-            "SELECT profundidade_cm FROM dispositivos WHERE UPPER(device_id) = UPPER(?) AND conectado = 1 LIMIT 1",
+            "SELECT profundidade_cm FROM dispositivos WHERE UPPER(device_id) = UPPER(?) LIMIT 1",
             (device_id,),
         ).fetchone()
         profundidade_cm = (

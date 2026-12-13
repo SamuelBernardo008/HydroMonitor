@@ -159,7 +159,7 @@ def cadastrar_dispositivo():
         if existente and existente["profundidade_cm"]:
             profundidade_cm = float(existente["profundidade_cm"])
 
-    # Desativa apenas outros dispositivos da MESMA conta (1:N preservado entre contas)
+    # Alterna o foco ativo no Dashboard da mesma conta (sem afetar o mapa)
     cursor.execute(
         "UPDATE dispositivos SET conectado = 0 WHERE usuario_id = ?",
         (usuario_id,),
@@ -948,7 +948,7 @@ def cadastrar_unidade_sp():
 
     cep_digitos = re.sub(r"\D", "", cep)
     if not device_id or len(cep_digitos) != 8 or not bairro or zona not in ZONAS_SP_VALIDAS:
-        return jsonify({"erro": "Selecione um dispositivo conectado e um CEP válido de São Paulo."}), 400
+        return jsonify({"erro": "Selecione um dispositivo cadastrado na sua conta e um CEP válido de São Paulo."}), 400
 
     conn = get_db_connection(row_factory=sqlite3.Row)
     cursor = conn.cursor()
@@ -960,22 +960,21 @@ def cadastrar_unidade_sp():
             "erro": f"O dispositivo '{device_id}' já está vinculado a um CEP por outra conta no mapa."
         }), 409
 
-    dispositivo_conectado = cursor.execute(
+    dispositivo_usuario = cursor.execute(
         """
         SELECT profundidade_cm
         FROM dispositivos
         WHERE usuario_id = ?
           AND UPPER(device_id) = ?
-          AND conectado = 1
         LIMIT 1
         """,
         (usuario_id, device_id),
     ).fetchone()
 
-    if not dispositivo_conectado:
+    if not dispositivo_usuario:
         conn.close()
         return jsonify({
-            "erro": f"O dispositivo '{device_id}' não está conectado na sua conta. Conecte-o no painel principal antes de vincular um CEP."
+            "erro": f"O dispositivo '{device_id}' não está cadastrado na sua conta. Adicione-o no painel principal antes de vincular um CEP."
         }), 403
 
     # Atualiza apenas o registro do PRÓPRIO dono, nunca apagando vínculos de terceiros
@@ -999,8 +998,8 @@ def cadastrar_unidade_sp():
 
     if ultima_leitura:
         prof = (
-            float(dispositivo_conectado["profundidade_cm"])
-            if dispositivo_conectado["profundidade_cm"]
+            float(dispositivo_usuario["profundidade_cm"])
+            if dispositivo_usuario["profundidade_cm"]
             else PROFUNDIDADE_PADRAO_CM
         )
         nivel_sensor = int(ultima_leitura["nivel"] or 0)
@@ -1155,7 +1154,6 @@ def api_publica_abastecimento():
         INNER JOIN dispositivos d
             ON d.usuario_id = u.usuario_id
            AND UPPER(d.device_id) = UPPER(u.device_id)
-           AND d.conectado = 1
         WHERE u.cep IS NOT NULL
           AND TRIM(u.cep) != ''
           AND u.device_id IS NOT NULL

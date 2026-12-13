@@ -111,6 +111,86 @@ const TIPOS_IMOVEL = [
 const LIMITE_AGRUPAMENTO_BAIRRO = 5;
 const MAX_MARCADORES_VISIVEIS = 8;
 
+function obterTokenSessao(usuario) {
+  if (usuario?.token) return usuario.token;
+
+  const storages = [window.localStorage, window.sessionStorage];
+  const chavesDiretas = [
+    "hydrosystem_token",
+    "token",
+    "hydrosaver_token",
+    "auth_token",
+    "hydromonitor_token",
+  ];
+  const chavesObj = [
+    "hydrosystem_user",
+    "usuario",
+    "user",
+    "hydrosaver_usuario",
+    "hydrosaver_auth",
+  ];
+
+  for (const storage of storages) {
+    try {
+      for (const chave of chavesDiretas) {
+        const val = storage.getItem(chave);
+        if (val && val !== "null" && val !== "undefined") {
+          return val.replace(/^"|"$/g, "").trim();
+        }
+      }
+      for (const chave of chavesObj) {
+        const raw = storage.getItem(chave);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed?.token && typeof parsed.token === "string") {
+            return parsed.token.trim();
+          }
+        }
+      }
+    } catch {
+      // Ignora falha de leitura no storage
+    }
+  }
+
+  const formatoToken = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
+  for (const storage of storages) {
+    try {
+      for (let i = 0; i < storage.length; i += 1) {
+        const chave = storage.key(i);
+        const valor = storage.getItem(chave);
+        if (!valor) continue;
+
+        const limpo = valor.replace(/^"|"$/g, "").trim();
+        if (formatoToken.test(limpo)) {
+          return limpo;
+        }
+        if (limpo.startsWith("{")) {
+          const parsed = JSON.parse(limpo);
+          if (parsed?.token && typeof parsed.token === "string") {
+            return parsed.token.trim();
+          }
+        }
+      }
+    } catch {
+      // Ignora entradas não-JSON no storage
+    }
+  }
+
+  return "";
+}
+
+function criarHeadersAuth(usuario, comJson = false) {
+  const headers = {};
+  if (comJson) {
+    headers["Content-Type"] = "application/json";
+  }
+  const token = obterTokenSessao(usuario);
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  return headers;
+}
+
 function formatarCep(valor) {
   const digitos = valor.replace(/\D/g, "").slice(0, 8);
   if (digitos.length > 5) {
@@ -317,7 +397,7 @@ export default function MapaSaoPaulo3D({ usuario, onVoltar }) {
   const [copiado, setCopiado] = useState(false);
   const [excluindoId, setExcluindoId] = useState(null);
 
-  const [dispositivosConectados, setDispositivosConectados] = useState([]);
+  const [dispositivosConta, setDispositivosConta] = useState([]);
 
   const [cepInput, setCepInput] = useState("");
   const [enderecoCep, setEnderecoCep] = useState(null);
@@ -343,7 +423,9 @@ export default function MapaSaoPaulo3D({ usuario, onVoltar }) {
         ? `${API_URL}/api/public/abastecimento?${qs}`
         : `${API_URL}/api/public/abastecimento`;
 
-      const resp = await fetch(url);
+      const resp = await fetch(url, {
+        headers: criarHeadersAuth(usuario),
+      });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const json = await resp.json();
       setDadosApi(json);
@@ -354,41 +436,56 @@ export default function MapaSaoPaulo3D({ usuario, onVoltar }) {
     } finally {
       setCarregando(false);
     }
-  }, [usuario?.id]);
+  }, [usuario]);
 
-  const carregarDispositivosConectados = useCallback(async () => {
+  const carregarDispositivosConta = useCallback(async () => {
     if (!usuario?.id) {
-      setDispositivosConectados([]);
+      setDispositivosConta([]);
       setDeviceIdSelecionado("");
       return;
     }
     try {
       const resp = await fetch(
-        `${API_URL}/api/dispositivos?usuario_id=${encodeURIComponent(usuario.id)}`
+        `${API_URL}/api/dispositivos?usuario_id=${encodeURIComponent(usuario.id)}`,
+        {
+          headers: criarHeadersAuth(usuario),
+        }
       );
+      if (resp.status === 401) {
+        setDispositivosConta([]);
+        setDeviceIdSelecionado("");
+        setErroCep(
+          "Sessão expirada ou sem token ativo. Faça logout e login novamente no painel principal."
+        );
+        return;
+      }
       if (resp.ok) {
         const data = await resp.json();
-        const ativos = (data.dispositivos || []).filter((d) => Boolean(d.conectado));
-        setDispositivosConectados(ativos);
+        const todos = data.dispositivos || [];
+        setDispositivosConta(todos);
         setDeviceIdSelecionado((atual) => {
-          if (ativos.some((d) => d.id === atual)) return atual;
-          return ativos[0]?.id || "";
+          if (todos.some((d) => d.id === atual)) return atual;
+          const ativoNoPainel = todos.find((d) => Boolean(d.conectado));
+          return ativoNoPainel?.id || todos[0]?.id || "";
         });
+        setErroCep((prev) =>
+          prev.includes("Sessão expirada") ? "" : prev
+        );
       }
     } catch {
       // Ignora falha transitória de rede
     }
-  }, [usuario?.id]);
+  }, [usuario]);
 
   useEffect(() => {
     carregarDados(false);
-    carregarDispositivosConectados();
+    carregarDispositivosConta();
     const interval = setInterval(() => {
       carregarDados(false);
-      carregarDispositivosConectados();
+      carregarDispositivosConta();
     }, MAPA_INTERVALO_MS);
     return () => clearInterval(interval);
-  }, [carregarDados, carregarDispositivosConectados]);
+  }, [carregarDados, carregarDispositivosConta]);
 
   useEffect(() => {
     if (!regiaoAmpliada) return;
@@ -495,7 +592,7 @@ export default function MapaSaoPaulo3D({ usuario, onVoltar }) {
       return;
     }
     if (!deviceIdSelecionado) {
-      setErroCep("Conecte um dispositivo na sua conta no painel principal antes de vincular um CEP.");
+      setErroCep("Cadastre um dispositivo na sua conta no painel principal antes de vincular um CEP.");
       return;
     }
 
@@ -506,7 +603,7 @@ export default function MapaSaoPaulo3D({ usuario, onVoltar }) {
     try {
       const resp = await fetch(`${API_URL}/api/unidades`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: criarHeadersAuth(usuario, true),
         body: JSON.stringify({
           usuario_id: usuario.id,
           device_id: deviceIdSelecionado,
@@ -528,7 +625,7 @@ export default function MapaSaoPaulo3D({ usuario, onVoltar }) {
       }
       setCepInput("");
       setEnderecoCep(null);
-      await Promise.all([carregarDados(false), carregarDispositivosConectados()]);
+      await Promise.all([carregarDados(false), carregarDispositivosConta()]);
       setAba("mapa");
     } catch (err) {
       setErroCep(err.message);
@@ -550,7 +647,7 @@ export default function MapaSaoPaulo3D({ usuario, onVoltar }) {
         `${API_URL}/api/unidades/${unidade.id}?usuario_id=${encodeURIComponent(usuario.id)}`,
         {
           method: "DELETE",
-          headers: { "Content-Type": "application/json" },
+          headers: criarHeadersAuth(usuario, true),
           body: JSON.stringify({ usuario_id: usuario.id }),
         }
       );
@@ -696,7 +793,7 @@ export default function MapaSaoPaulo3D({ usuario, onVoltar }) {
             Monitoramento Urbano & API Pública — São Paulo
           </h2>
           <p className="sp3d-subtitle">
-            Telemetria em tempo real dos dispositivos HydroSaver conectados na conta e georreferenciados por CEP
+            Telemetria em tempo real dos dispositivos HydroSaver cadastrados e georreferenciados por CEP
           </p>
         </div>
 
@@ -1016,7 +1113,6 @@ export default function MapaSaoPaulo3D({ usuario, onVoltar }) {
                       const { grupo } = pt;
                       const isExpanded = marcadorExpandidoKey === grupo.key;
 
-                      // Define qual unidade do cluster está em foco
                       const idxPorDestaque = grupo.unidades.findIndex(
                         (u) => u.id === unidadeDestacadaId
                       );
@@ -1135,7 +1231,6 @@ export default function MapaSaoPaulo3D({ usuario, onVoltar }) {
                                 </ul>
                               </div>
                             ) : (
-                              /* Pílula compacta para os demais pontos da região */
                               <button
                                 type="button"
                                 className={`sp3d-float-pill ${statusGrupo}`}
@@ -1360,7 +1455,7 @@ export default function MapaSaoPaulo3D({ usuario, onVoltar }) {
         <div className="sp3d-cep-panel">
           <h3>CEP de Instalação Física do Dispositivo (São Paulo - SP)</h3>
           <p>
-            Apenas dispositivos conectados na sua conta no painel principal podem ser georreferenciados no mapa.
+            Escolha qualquer dispositivo cadastrado na sua conta para definir ou atualizar o CEP onde ele está instalado.
           </p>
 
           <div className="sp3d-cep-notice">
@@ -1372,9 +1467,9 @@ export default function MapaSaoPaulo3D({ usuario, onVoltar }) {
             </div>
           </div>
 
-          {dispositivosConectados.length === 0 && (
+          {dispositivosConta.length === 0 && (
             <div className="sp3d-msg error" style={{ marginBottom: "1rem" }}>
-              Nenhum dispositivo está conectado na sua conta no momento. Conecte um dispositivo no painel principal antes de vincular um CEP.
+              Nenhum dispositivo está cadastrado na sua conta no momento. Adicione um dispositivo no painel principal antes de vincular um CEP.
             </div>
           )}
 
@@ -1409,17 +1504,17 @@ export default function MapaSaoPaulo3D({ usuario, onVoltar }) {
 
               <div className="sp3d-cep-config">
                 <label className="sp3d-field-group">
-                  <span>Dispositivo Conectado na Conta</span>
+                  <span>Dispositivo Cadastrado na Conta</span>
                   <select
                     className="sp3d-select"
                     value={deviceIdSelecionado}
                     onChange={(e) => setDeviceIdSelecionado(e.target.value)}
-                    disabled={dispositivosConectados.length === 0}
+                    disabled={dispositivosConta.length === 0}
                   >
-                    {dispositivosConectados.length === 0 ? (
-                      <option value="">Nenhum dispositivo conectado</option>
+                    {dispositivosConta.length === 0 ? (
+                      <option value="">Nenhum dispositivo cadastrado</option>
                     ) : (
-                      dispositivosConectados.map((d) => (
+                      dispositivosConta.map((d) => (
                         <option key={d.id} value={d.id}>
                           {d.id} — {d.nome}
                         </option>
@@ -1449,7 +1544,7 @@ export default function MapaSaoPaulo3D({ usuario, onVoltar }) {
                   type="button"
                   className="sp3d-btn-primary"
                   onClick={handleCadastrarUnidade}
-                  disabled={salvandoUnidade || dispositivosConectados.length === 0}
+                  disabled={salvandoUnidade || dispositivosConta.length === 0}
                 >
                   <CheckCircle2 size={16} />{" "}
                   {salvandoUnidade ? "Vinculando..." : "Vincular ao Mapa 3D"}
