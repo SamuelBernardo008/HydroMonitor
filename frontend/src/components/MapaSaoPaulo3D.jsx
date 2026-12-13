@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import {
   MapPin,
   AlertTriangle,
@@ -110,6 +110,7 @@ const TIPOS_IMOVEL = [
 
 const LIMITE_AGRUPAMENTO_BAIRRO = 5;
 const MAX_MARCADORES_VISIVEIS = 8;
+const INTERVALO_DUPLO_TOQUE_MS = 450;
 
 function obterTokenSessao(usuario) {
   if (usuario?.token) return usuario.token;
@@ -412,6 +413,8 @@ export default function MapaSaoPaulo3D({ usuario, onVoltar }) {
   const [respostaTesteApi, setRespostaTesteApi] = useState(null);
   const [statusTesteApi, setStatusTesteApi] = useState(null);
   const [testandoApi, setTestandoApi] = useState(false);
+
+  const ultimoCliqueZonaRef = useRef({ zonaId: null, timestamp: 0 });
 
   const carregarDados = useCallback(async (forcarRefresh = false) => {
     try {
@@ -753,9 +756,24 @@ export default function MapaSaoPaulo3D({ usuario, onVoltar }) {
   };
 
   function abrirVistaAmpliada(zonaId) {
+    ultimoCliqueZonaRef.current = { zonaId: null, timestamp: 0 };
+    setZonaHover(null);
     setZonaSelecionada(zonaId);
     setRegiaoAmpliada(zonaId);
     setUnidadeDestacadaId(null);
+  }
+
+  function handleInteracaoZona(zonaId) {
+    const agora = Date.now();
+    const { zonaId: ultimaZona, timestamp } = ultimoCliqueZonaRef.current;
+
+    if (ultimaZona === zonaId && agora - timestamp <= INTERVALO_DUPLO_TOQUE_MS) {
+      abrirVistaAmpliada(zonaId);
+      return;
+    }
+
+    ultimoCliqueZonaRef.current = { zonaId, timestamp: agora };
+    setZonaSelecionada(zonaId);
   }
 
   function selecionarZona(zonaId) {
@@ -900,7 +918,7 @@ export default function MapaSaoPaulo3D({ usuario, onVoltar }) {
             {!projecaoAmpliada ? (
               <>
                 <div className="sp3d-stage-hint">
-                  Clique 2x sobre uma região para abrir em vista 3D inclinada
+                  Clique ou toque 2x sobre uma região para abrir em vista 3D inclinada
                 </div>
 
                 <svg
@@ -950,10 +968,13 @@ export default function MapaSaoPaulo3D({ usuario, onVoltar }) {
                         className={`sp3d-region-group ${isSelected ? "selected" : ""} ${
                           isHover ? "hovered" : ""
                         } ${emAlerta ? "alerta" : "normal"}`}
-                        onMouseEnter={() => setZonaHover(geo.id)}
-                        onMouseLeave={() => setZonaHover(null)}
-                        onClick={() => setZonaSelecionada(geo.id)}
-                        onDoubleClick={() => abrirVistaAmpliada(geo.id)}
+                        onPointerEnter={(e) => {
+                          if (e.pointerType === "mouse") setZonaHover(geo.id);
+                        }}
+                        onPointerLeave={(e) => {
+                          if (e.pointerType === "mouse") setZonaHover(null);
+                        }}
+                        onClick={() => handleInteracaoZona(geo.id)}
                       >
                         <path d={geo.path} transform="translate(0, 15)" className="sp3d-extrude-base" />
                         <path d={geo.path} transform="translate(0, 8)" className="sp3d-extrude-mid" />

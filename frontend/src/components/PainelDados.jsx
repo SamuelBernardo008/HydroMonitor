@@ -7,7 +7,7 @@ function KpiWaveDecoration({ tone = "accent", id }) {
   return (
     <svg
       className={`kpi-sparkline kpi-sparkline-${tone}`}
-      viewBox="0 0 180 48"
+      viewBox="0 0 360 48"
       preserveAspectRatio="none"
       aria-hidden="true"
     >
@@ -17,20 +17,20 @@ function KpiWaveDecoration({ tone = "accent", id }) {
           <stop offset="100%" stopColor="currentColor" stopOpacity="0.03" />
         </linearGradient>
       </defs>
-      {/* Onda secundária suave ao fundo */}
+      {/* Onda secundária suave ao fundo (2 ciclos idênticos para loop contínuo) */}
       <path
-        d="M 0 38 C 35 28, 65 44, 105 26 C 135 14, 160 24, 180 18 L 180 48 L 0 48 Z"
+        d="M 0 31 C 25 41, 65 41, 90 31 C 115 21, 155 21, 180 31 C 205 41, 245 41, 270 31 C 295 21, 335 21, 360 31 L 360 48 L 0 48 Z"
         fill="currentColor"
         fillOpacity="0.12"
       />
       {/* Preenchimento gradiente da onda principal */}
       <path
-        d="M 0 42 C 42 40, 72 16, 112 24 C 142 30, 162 12, 180 14 L 180 48 L 0 48 Z"
+        d="M 0 28 C 22 15, 68 15, 90 28 C 112 41, 158 41, 180 28 C 202 15, 248 15, 270 28 C 292 41, 338 41, 360 28 L 360 48 L 0 48 Z"
         fill={`url(#${gradId})`}
       />
       {/* Linha brilhante da onda principal */}
       <path
-        d="M 0 42 C 42 40, 72 16, 112 24 C 142 30, 162 12, 180 14"
+        d="M 0 28 C 22 15, 68 15, 90 28 C 112 41, 158 41, 180 28 C 202 15, 248 15, 270 28 C 292 41, 338 41, 360 28"
         fill="none"
         stroke="currentColor"
         strokeWidth="2"
