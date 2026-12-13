@@ -5,7 +5,7 @@ import "./SplashScreen.css";
 const SUFIXOS_TITULO = ["SYSTEM", "SAVER", "MONITOR"];
 const SPLASH_STORAGE_KEY = "hm_splash_visto";
 
-export default function SplashScreen({ onFinish, duracaoMs = 3500 }) {
+export default function SplashScreen({ onFinish, duracaoMs = 5500 }) {
   const [jaExibida] = useState(() => {
     try {
       return sessionStorage.getItem(SPLASH_STORAGE_KEY) === "1";

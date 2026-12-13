@@ -59,7 +59,7 @@ export default function App() {
   if (mostrandoSplash) {
     return (
       <SplashScreen
-        duracaoMs={3500}
+        duracaoMs={5500}
         onFinish={handleFinishSplash}
       />
     );

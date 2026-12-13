@@ -11,7 +11,7 @@ export const MQTT_TOPIC_PREFIX = "hydromonitor";
 export const MQTT_KEEPALIVE_S = 15;
 export const MQTT_CONNECT_TIMEOUT_MS = 10000;
 export const MQTT_RECONNECT_MS = 2000;
-export const TELEMETRIA_TIMEOUT_MS = 20000;
+export const TELEMETRIA_TIMEOUT_MS = 10000;
 
 // Parâmetros físicos: manter sincronizados com backend e firmware.
 export const DISTANCIA_CHEIO_CM = 4;

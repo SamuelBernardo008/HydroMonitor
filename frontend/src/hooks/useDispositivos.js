@@ -28,20 +28,34 @@ function obterMensagemAckExecutado(cmd, mensagemServidor) {
 // O aparelho ativo e a disponibilidade do servidor são compartilhados pelos hooks.
 export function useDispositivos({
   usuario, dispositivoAtivo, setDispositivoAtivo, mqttConectado,
-  setTelemetria, setHistorico, setServidorAtivo, setDrawerAberto,
+  telemetria = null, setTelemetria, setHistorico, setServidorAtivo, setDrawerAberto,
 }) {
   const [dispositivos, setDispositivos] = useState([]);
   const [enviandoComando, setEnviandoComando] = useState(false);
+  const [comandoEmExecucao, setComandoEmExecucao] = useState(null);
   const [statusComando, setStatusComando] = useState(null);
+
   const timerStatusComandoRef = useRef(null);
+  const timerConclusaoAcaoRef = useRef(null);
+  const acaoPendenteRef = useRef(null);
+
+  const finalizarExecucaoComando = useCallback(() => {
+    if (timerConclusaoAcaoRef.current) {
+      clearTimeout(timerConclusaoAcaoRef.current);
+      timerConclusaoAcaoRef.current = null;
+    }
+    acaoPendenteRef.current = null;
+    setComandoEmExecucao(null);
+  }, []);
 
   const limparStatusComando = useCallback(() => {
     if (timerStatusComandoRef.current) {
       clearTimeout(timerStatusComandoRef.current);
       timerStatusComandoRef.current = null;
     }
+    finalizarExecucaoComando();
     setStatusComando(null);
-  }, []);
+  }, [finalizarExecucaoComando]);
 
   const definirStatusComandoTemporario = useCallback((novoStatus, duracaoMs = 5000) => {
     if (timerStatusComandoRef.current) {
@@ -62,8 +76,34 @@ export function useDispositivos({
       if (timerStatusComandoRef.current) {
         clearTimeout(timerStatusComandoRef.current);
       }
+      if (timerConclusaoAcaoRef.current) {
+        clearTimeout(timerConclusaoAcaoRef.current);
+      }
     };
   }, []);
+
+  // Libera o botão assim que a telemetria confirmar que o servo terminou de mover ou o alarme silenciou
+  useEffect(() => {
+    const pendente = acaoPendenteRef.current;
+    if (!pendente || !pendente.ackConfirmado || !telemetria) return;
+
+    const servoConcluido =
+      pendente.cmd === "SERVO" &&
+      pendente.servoInicial !== null &&
+      telemetria.servo_angulo !== pendente.servoInicial;
+
+    const muteConcluido =
+      pendente.cmd === "MUTE" && Boolean(telemetria.alarme_silenciado);
+
+    if (servoConcluido || muteConcluido) {
+      if (timerConclusaoAcaoRef.current) {
+        clearTimeout(timerConclusaoAcaoRef.current);
+      }
+      timerConclusaoAcaoRef.current = setTimeout(() => {
+        finalizarExecucaoComando();
+      }, servoConcluido ? 450 : 150);
+    }
+  }, [telemetria, finalizarExecucaoComando]);
 
   // --- CARREGA OS DISPOSITIVOS DA CONTA DO USUÁRIO NO BANCO (SQLITE) ---
   const carregarDispositivosUsuario = useCallback(async () => {
@@ -102,6 +142,16 @@ export function useDispositivos({
     if (!deviceId || !mqttConectado) return false;
 
     if (!silencioso) {
+      if (timerConclusaoAcaoRef.current) {
+        clearTimeout(timerConclusaoAcaoRef.current);
+        timerConclusaoAcaoRef.current = null;
+      }
+      acaoPendenteRef.current = {
+        cmd,
+        servoInicial: telemetria?.servo_angulo ?? null,
+        ackConfirmado: false,
+      };
+      setComandoEmExecucao(cmd);
       setEnviandoComando(true);
       definirStatusComandoTemporario(
         {
@@ -133,12 +183,20 @@ export function useDispositivos({
             comando: cmd,
             mensagem: obterMensagemAckExecutado(cmd, data.mensagem),
           });
+          if (acaoPendenteRef.current) {
+            acaoPendenteRef.current.ackConfirmado = true;
+          }
+          // Garante liberação mesmo se o estado físico já estava igual ou a telemetria atrasar
+          timerConclusaoAcaoRef.current = setTimeout(() => {
+            finalizarExecucaoComando();
+          }, cmd === "SERVO" ? 1400 : 700);
         }
         return true;
       }
 
       if (ackStatus === "recusado" || res.status === 409) {
         if (!silencioso) {
+          finalizarExecucaoComando();
           definirStatusComandoTemporario(
             {
               estado: "recusado",
@@ -156,6 +214,7 @@ export function useDispositivos({
 
       if (res.ok) {
         if (!silencioso) {
+          finalizarExecucaoComando();
           definirStatusComandoTemporario({
             estado: "pendente",
             comando: cmd,
@@ -171,6 +230,7 @@ export function useDispositivos({
     } catch (err) {
       console.error("Erro ao enviar comando via MQTT:", err);
       if (!silencioso) {
+        finalizarExecucaoComando();
         definirStatusComandoTemporario({
           estado: "erro",
           comando: cmd,
@@ -366,6 +426,7 @@ export function useDispositivos({
     dispositivos,
     enviarComando,
     enviandoComando,
+    comandoEmExecucao,
     statusComando,
     limparStatusComando,
     handleConectarDispositivo,

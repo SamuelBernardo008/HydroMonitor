@@ -20,6 +20,7 @@ export default function Reservatorio({
   dispositivoAtivo,
   enviarComando,
   enviandoComando = false,
+  comandoEmExecucao = null,
   statusComando = null,
   telemetria,
   tampaAberta,
@@ -27,6 +28,9 @@ export default function Reservatorio({
   const dispositivoOnline = Boolean(
     mqttConectado && dispositivoAtivo && telemetria
   );
+  const ocupandoComandos = Boolean(enviandoComando || comandoEmExecucao);
+  const carregandoMute = comandoEmExecucao === "MUTE";
+  const carregandoServo = comandoEmExecucao === "SERVO";
 
   return (
     <section className="card hero">
@@ -135,25 +139,37 @@ export default function Reservatorio({
 
       <div className="btn-group">
         <button
-          className="btn btn-mute"
-          disabled={!dispositivoOnline || enviandoComando}
+          type="button"
+          className={`btn btn-mute ${carregandoMute ? "is-loading" : ""}`}
+          disabled={!dispositivoOnline || ocupandoComandos}
+          aria-busy={carregandoMute}
           onClick={() => enviarComando("MUTE")}
         >
-          <BellOff size={17} />
-          <span>Silenciar alarme</span>
+          {carregandoMute ? (
+            <Loader2 size={17} className="cmd-ack-spin" />
+          ) : (
+            <BellOff size={17} />
+          )}
+          <span>{carregandoMute ? "Silenciando..." : "Silenciar alarme"}</span>
         </button>
         <button
-          className="btn btn-servo"
+          type="button"
+          className={`btn btn-servo ${carregandoServo ? "is-loading" : ""}`}
           disabled={
             !dispositivoOnline ||
             !telemetria?.sensor_valido ||
             telemetria?.protecao_ativa ||
-            enviandoComando
+            ocupandoComandos
           }
+          aria-busy={carregandoServo}
           onClick={() => enviarComando("SERVO")}
         >
-          <Settings size={17} />
-          <span>Válvula</span>
+          {carregandoServo ? (
+            <Loader2 size={17} className="cmd-ack-spin" />
+          ) : (
+            <Settings size={17} />
+          )}
+          <span>{carregandoServo ? "Movendo válvula..." : "Válvula"}</span>
         </button>
       </div>
 

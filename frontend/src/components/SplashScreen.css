@@ -163,7 +163,7 @@
   padding-inline: 6px;
   margin-inline: -6px;
   overflow: hidden;
-  animation: splashMaskWidth 3.5s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: splashMaskWidth 5.5s cubic-bezier(0.22, 1, 0.36, 1) forwards;
   -webkit-mask-image: linear-gradient(
     to bottom,
     transparent 0%,
@@ -184,7 +184,7 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  animation: splashRollWords 3.5s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: splashRollWords 5.5s cubic-bezier(0.22, 1, 0.36, 1) forwards;
   will-change: transform;
 }
 

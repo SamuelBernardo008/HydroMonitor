@@ -23,7 +23,6 @@ import Reservatorio from "../components/Reservatorio";
 import GraficoHistorico from "../components/GraficoHistorico";
 import PainelDados from "../components/PainelDados";
 
-
 import { DISTANCIA_CHEIO_CM, PROFUNDIDADE_PADRAO_CM, LIMIAR_TAMPA_LUZ } from "../config";
 
 function calcularPercentual(
@@ -88,7 +87,6 @@ function redimensionarImagemParaAvatar(file, tamanho = 256) {
   });
 }
 
-
 export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
   const [perfilUsuario, setPerfilUsuario] = useState(() => ({
     id: usuario?.id ?? null,
@@ -128,11 +126,12 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
     telemetriaExpirada,
     ultimaHora,
   } = useMQTT(dispositivoAtivo);
-  const { historico, setHistorico, carregarHistorico } = useHistorico(dispositivoAtivo, setServidorAtivo);
+  const { historico, setHistorico } = useHistorico(dispositivoAtivo, setServidorAtivo);
   const {
     dispositivos,
     enviarComando,
     enviandoComando,
+    comandoEmExecucao,
     statusComando,
     handleConectarDispositivo,
     handleDesconectarDispositivo,
@@ -141,7 +140,7 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
     handleRemoverDispositivo,
   } = useDispositivos({
     usuario, dispositivoAtivo, setDispositivoAtivo, mqttConectado,
-    setTelemetria, setHistorico, setServidorAtivo, setDrawerAberto,
+    telemetria, setTelemetria, setHistorico, setServidorAtivo, setDrawerAberto,
   });
 
   const leituraValida = Boolean(
@@ -168,7 +167,6 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
     luz: leituraValida ? telemetria.luz : null,
     leitura: telemetria,
   });
-
 
   // Sincroniza estado local quando a prop usuario mudar e carrega perfil mais recente do banco
   useEffect(() => {
@@ -366,7 +364,6 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
     await persistirFotoPerfil(null);
   }
 
-
   // --- SINCRONIZA O TEMA NO HTML, LOCALSTORAGE E GRÁFICO ---
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
@@ -531,6 +528,7 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
             dispositivoAtivo={dispositivoAtivo}
             enviarComando={enviarComando}
             enviandoComando={enviandoComando}
+            comandoEmExecucao={comandoEmExecucao}
             statusComando={statusComando}
             telemetria={telemetria}
             tampaAberta={tampaAberta}
@@ -552,16 +550,19 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
             profundidadeAtiva={profundidadeAtiva}
             percent={percent}
             historico={historico}
-            mqttConectado={mqttConectado}
-            dispositivoAtivo={dispositivoAtivo}
-            carregarHistorico={carregarHistorico}
             registrosRecentesPrimeiro={registrosRecentesPrimeiro}
           />
         </main>
       )}
 
-      {/* Rodapé legal (Política de Privacidade e Termos de Uso) */}
+      {/* Rodapé legal (Direitos Reservados, Política de Privacidade e Termos de Uso) */}
       <footer className="dashboard-legal-footer">
+        <span className="dashboard-legal-copy">
+          © 2026 HydroMonitor. Todos os direitos reservados.
+        </span>
+        <span className="dashboard-legal-sep" aria-hidden="true">
+          •
+        </span>
         <button
           type="button"
           className="dashboard-legal-link"

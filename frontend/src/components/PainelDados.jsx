@@ -45,9 +45,6 @@ export default function PainelDados({
   profundidadeAtiva,
   percent,
   historico,
-  mqttConectado,
-  dispositivoAtivo,
-  carregarHistorico,
   registrosRecentesPrimeiro,
 }) {
   return (
@@ -114,14 +111,6 @@ export default function PainelDados({
       <section className="card table-card">
         <div className="card-table-header">
           <h2>Últimos registros ({historico.length} de 100)</h2>
-          <button
-            className="btn-refresh"
-            disabled={!mqttConectado || !dispositivoAtivo}
-            onClick={carregarHistorico}
-          >
-            <RefreshCw size={15} />
-            <span>Atualizar</span>
-          </button>
         </div>
         <div className="table-wrapper">
           <table>
