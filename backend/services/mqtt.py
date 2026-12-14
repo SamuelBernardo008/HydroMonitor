@@ -23,6 +23,7 @@ from database import (
     salvar_leitura_no_banco,
     sincronizar_unidade_mapa,
     registrar_ack_comando,
+    obter_comando_por_id,
 )
 
 
@@ -44,9 +45,14 @@ _acks_processados: dict[str, float] = {}
 
 def on_connect(client, userdata, flags, reason_code, properties=None):
     _log_mqtt(f"[MQTT] Conectado ao broker {MQTT_BROKER} (código: {reason_code})")
-    _conectado_event.set()
-    client.subscribe(TOPICO_TELEMETRIA_WILDCARD)
-    client.subscribe(TOPICO_ACK_WILDCARD, qos=1)
+    if reason_code == 0:
+        client.subscribe(TOPICO_TELEMETRIA_WILDCARD, qos=0)
+        client.subscribe(TOPICO_ACK_WILDCARD, qos=1)
+        _conectado_event.set()
+
+
+def on_subscribe(client, userdata, mid, reason_code_list, properties=None):
+    _log_mqtt(f"[MQTT] Inscrição confirmada pelo broker (mid={mid}, códigos={reason_code_list})")
 
 
 def on_disconnect(client, userdata, disconnect_flags=None, reason_code=None, properties=None):
@@ -96,14 +102,28 @@ def preparar_espera_ack(comando_id: str) -> threading.Event:
 
 
 def aguardar_ack_comando(comando_id: str, timeout_s: float = COMANDO_ACK_TIMEOUT_S) -> str | None:
-    """Aguarda a resposta `executado` ou `recusado` do ESP32 até o limite de tempo."""
+    """Aguarda a resposta `executado` ou `recusado` do ESP32 em memória ou no banco."""
     cid = comando_id.strip().lower()
     with _ack_lock:
         evento = _ack_eventos.get(cid)
     if evento is None:
         return None
 
-    evento.wait(timeout=timeout_s)
+    prazo = time.monotonic() + max(0.0, timeout_s)
+    while True:
+        restante = prazo - time.monotonic()
+        if restante <= 0:
+            break
+        if evento.wait(timeout=min(0.4, restante)):
+            break
+        try:
+            registro = obter_comando_por_id(cid)
+            if registro and registro.get("status") in {"executado", "recusado"}:
+                _notificar_ack_recebido(cid, registro["status"])
+                break
+        except Exception:
+            pass
+
     with _ack_lock:
         _ack_eventos.pop(cid, None)
         return _ack_resultados.pop(cid, None)
@@ -161,13 +181,14 @@ def _processar_mensagem_ack(device_id: str, payload_str: str):
 
 
 def _criar_cliente(transporte: str, porta: int) -> tuple[mqtt.Client, str]:
-    client_id = f"hydromonitor-srv-{uuid.uuid4().hex[:8]}"
+    client_id = f"hydromonitor-srv-{os.getpid()}-{uuid.uuid4().hex[:6]}"
     client = mqtt.Client(
         mqtt.CallbackAPIVersion.VERSION2,
         client_id=client_id,
         transport=transporte,
     )
     client.on_connect = on_connect
+    client.on_subscribe = on_subscribe
     client.on_disconnect = on_disconnect
     client.on_message = on_message
     client.reconnect_delay_set(min_delay=1, max_delay=15)
@@ -190,7 +211,10 @@ def loop_mqtt_worker():
     global mqtt_client_global
     porta_padrao = int(MQTT_PORT)
     if porta_padrao == 1883:
-        modos = [("tcp", 1883), ("websockets", 8084), ("tcp", 8883)]
+        if os.getenv("RENDER"):
+            modos = [("websockets", 8084), ("tcp", 8883), ("tcp", 1883)]
+        else:
+            modos = [("tcp", 1883), ("websockets", 8084), ("tcp", 8883)]
     elif porta_padrao in (8084, 8884):
         modos = [("websockets", porta_padrao)]
     else:
@@ -233,7 +257,10 @@ def garantir_conexao_mqtt(timeout_s: float = 5.0) -> bool:
     _iniciar_thread_worker()
     if mqtt_client_global is not None and mqtt_client_global.is_connected():
         return True
-    return _conectado_event.wait(timeout=timeout_s)
+    conectou = _conectado_event.wait(timeout=timeout_s)
+    if conectou:
+        time.sleep(0.15)
+    return conectou
 
 
 def iniciar_mqtt(app):

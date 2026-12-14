@@ -1,5 +1,5 @@
 // HydroSaver - firmware consolidado em um unico sketch Arduino (.ino).
-// Etapa 8: protocolo ACK completo (MUTE, SERVO e PROFUNDIDADE) + compatibilidade legada.
+// Etapa 8: protocolo ACK completo (MUTE, SERVO e PROFUNDIDADE) + redundancia na telemetria.
 #include <Arduino.h>
 
 // ============================================================================
@@ -97,6 +97,7 @@ namespace Connectivity {
 void begin();
 void processar();
 void confirmarProcessamento();
+bool obterAckRecenteParaTelemetria(char* idOut, size_t idLen, const char*& statusOut);
 // Retorna se a leitura entrou na fila, nao se chegou ao broker.
 bool publicarTelemetria(const char* payload);
 }
@@ -459,12 +460,21 @@ PubSubClient client(espClient);
 constexpr unsigned long WIFI_RETRY_MS = 15000;
 constexpr unsigned long MQTT_RETRY_MS = 3000;
 constexpr unsigned long TELEMETRIA_MAX_IDADE_MS = 3000;
+constexpr unsigned long ACK_JANELA_REDUNDANCIA_MS = 10000;
+constexpr unsigned long ACK_INTERVALO_REENVIO_MS = 250;
+constexpr uint8_t ACK_MAX_ENVIOS = 3;
+
 struct Comando { char texto[80]; unsigned long recebidoEm; };
 struct Leitura { char json[512]; unsigned long geradaEm; };
 struct Ack { char id[33]; bool executado; unsigned long geradoEm; };
 QueueHandle_t filaAcks = nullptr;
 Ack ackPendente{};
 bool temAckPendente = false;
+
+portMUX_TYPE ackTelemetriaMux = portMUX_INITIALIZER_UNLOCKED;
+Ack ultimoAckTelemetria{};
+bool temAckTelemetria = false;
+
 // Deduplicacao limitada a sessao atual, sem gravar flash a cada clique.
 Ack acksRecentes[16]{};
 unsigned int proximoAck = 0;
@@ -512,6 +522,7 @@ void executarComando(const Comando& cmd) {
     }
     Ack ack{};
     memcpy(ack.id, cmd.texto, 32);
+    ack.id[32] = '\0';
     for (const Ack& anterior : acksRecentes) {
       if (strcmp(ack.id, anterior.id) == 0) {
         ackPendente = anterior;
@@ -561,6 +572,11 @@ void tarefaRede(void*) {
   unsigned long ultimoMQTT = 0;
   bool primeiraTentativaMQTT = true;
   bool wifiEstavaConectado = false;
+
+  Ack ackAtivo{};
+  uint8_t enviosAckRestantes = 0;
+  unsigned long proximoEnvioAckMs = 0;
+
   // Nunca enviar credenciais por MQTT sem TLS. Falha de configuracao nao para o loop local.
 #if HYDROSAVER_MQTT_TLS
   const bool mqttConfigurado = MQTT_CA_CERT[0] != '\0';
@@ -617,20 +633,30 @@ void tarefaRede(void*) {
         ultimoMQTT = millis();
       }
       if (pronto && client.connected() && client.loop()) {
-        Ack ack{};
-        if (xQueueReceive(filaAcks, &ack, 0) == pdPASS && millis() - ack.geradoEm <= 7000UL) {
+        Ack novoAck{};
+        if (xQueueReceive(filaAcks, &novoAck, 0) == pdPASS &&
+            millis() - novoAck.geradoEm <= 7000UL) {
+          ackAtivo = novoAck;
+          enviosAckRestantes = ACK_MAX_ENVIOS;
+          proximoEnvioAckMs = 0;
+        }
+
+        if (enviosAckRestantes > 0 && millis() >= proximoEnvioAckMs) {
           char payload[48];
           snprintf(
               payload,
               sizeof(payload),
               "%s|%s",
-              ack.id,
-              ack.executado ? "executado" : "recusado"
+              ackAtivo.id,
+              ackAtivo.executado ? "executado" : "recusado"
           );
-          if (!client.publish(TOPICO_ACK, payload, false)) {
-            Serial.println("[ACK] Falha ao publicar confirmacao.");
-          }
+          bool ok = client.publish(TOPICO_ACK, payload, false);
+          client.loop();
+          Serial.printf("[ACK] Publicado em %s -> %s (ok=%d)\n", TOPICO_ACK, payload, ok ? 1 : 0);
+          enviosAckRestantes--;
+          proximoEnvioAckMs = millis() + ACK_INTERVALO_REENVIO_MS;
         }
+
         Leitura leitura{};
         if (xQueueReceive(filaTelemetria, &leitura, 0) == pdPASS &&
             millis() - leitura.geradaEm <= TELEMETRIA_MAX_IDADE_MS) {
@@ -672,9 +698,30 @@ void confirmarProcessamento() {
   if (!temAckPendente) return;
   temAckPendente = false;
   ackPendente.geradoEm = millis();
+
+  portENTER_CRITICAL(&ackTelemetriaMux);
+  ultimoAckTelemetria = ackPendente;
+  temAckTelemetria = true;
+  portEXIT_CRITICAL(&ackTelemetriaMux);
+
   if (filaAcks && xQueueSend(filaAcks, &ackPendente, 0) != pdPASS) {
     Serial.println("[ACK] Fila cheia: confirmacao descartada.");
   }
+}
+
+bool obterAckRecenteParaTelemetria(char* idOut, size_t idLen, const char*& statusOut) {
+  portENTER_CRITICAL(&ackTelemetriaMux);
+  bool ativo = temAckTelemetria &&
+               (millis() - ultimoAckTelemetria.geradoEm <= ACK_JANELA_REDUNDANCIA_MS);
+  if (ativo) {
+    strncpy(idOut, ultimoAckTelemetria.id, idLen - 1);
+    idOut[idLen - 1] = '\0';
+    statusOut = ultimoAckTelemetria.executado ? "executado" : "recusado";
+  } else {
+    temAckTelemetria = false;
+  }
+  portEXIT_CRITICAL(&ackTelemetriaMux);
+  return ativo;
 }
 
 bool publicarTelemetria(const char* payload) {
@@ -700,6 +747,13 @@ void publicarSeNecessario(float dist, int leituraLDR, int nivelAtual,
   if (millis() - ultimoEnvioDados >= Config::INTERVALO_TELEMETRIA_MS) {
     ultimoEnvioDados = millis();
 
+    char ackId[33] = "";
+    const char* ackStatus = nullptr;
+    String campoAck = "";
+    if (Connectivity::obterAckRecenteParaTelemetria(ackId, sizeof(ackId), ackStatus)) {
+      campoAck = ",\"ack_id\":\"" + String(ackId) + "\",\"ack_status\":\"" + String(ackStatus) + "\"";
+    }
+
     String jsonPayload = "{\"distancia_cm\":" + String(dist, 1) +
                          ",\"luz\":" + String(leituraLDR) +
                          ",\"nivel\":" + String(nivelAtual) +
@@ -708,7 +762,8 @@ void publicarSeNecessario(float dist, int leituraLDR, int nivelAtual,
                          ",\"servo_angulo\":" + String(anguloAlvo) +
                          ",\"profundidade_cm\":" + String(profundidadeCaixaCm, 1) +
                          ",\"sensor_valido\":" + String(sensorValido ? "true" : "false") +
-                         ",\"protecao_ativa\":" + String(protecaoAtiva ? "true" : "false") + "}";
+                         ",\"protecao_ativa\":" + String(protecaoAtiva ? "true" : "false") +
+                         campoAck + "}";
 
     Serial.println(jsonPayload); // Diagnostico local, mesmo sem rede.
     Connectivity::publicarTelemetria(jsonPayload.c_str());
