@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiFetch } from "../services/api";
+import { aguardarAckMqtt } from "./useMQTT";
 
 import { PROFUNDIDADE_PADRAO_CM, PROFUNDIDADE_MIN_CM, PROFUNDIDADE_MAX_CM } from "../config";
 
@@ -105,7 +106,7 @@ export function useDispositivos({
     }
   }, [telemetria, finalizarExecucaoComando]);
 
-  // --- CARREGA OS DISPOSITIVOS DA CONTA DO USUÁRIO NO BANCO (SQLITE) ---
+  // --- CARREGA OS DISPOSITIVOS DA CONTA DO USUÁRIO NO BANCO ---
   const carregarDispositivosUsuario = useCallback(async () => {
     if (!usuario?.id) {
       setDispositivos([]);
@@ -136,10 +137,12 @@ export function useDispositivos({
     carregarDispositivosUsuario();
   }, [carregarDispositivosUsuario]);
 
-  // --- COMANDOS VIA API REST -> MQTT (PRESERVA O LOG NO SQLITE E LÊ O ACK) ---
+  // --- COMANDOS VIA API REST -> MQTT + CONFIRMAÇÃO ACK VIA WEBSOCKET ---
   async function enviarComandoParaDispositivo(deviceId, cmd, opcoes = {}) {
     const { silencioso = false } = opcoes;
     if (!deviceId || !mqttConectado) return false;
+
+    const devIdNorm = String(deviceId).trim().toUpperCase();
 
     if (!silencioso) {
       if (timerConclusaoAcaoRef.current) {
@@ -148,6 +151,7 @@ export function useDispositivos({
       }
       acaoPendenteRef.current = {
         cmd,
+        comandoId: null,
         servoInicial: telemetria?.servo_angulo ?? null,
         ackConfirmado: false,
       };
@@ -168,15 +172,47 @@ export function useDispositivos({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          device_id: String(deviceId).trim().toUpperCase(),
+          device_id: devIdNorm,
           comando: cmd,
         }),
       });
 
       const data = await res.json().catch(() => ({}));
-      const ackStatus = String(data.ack_status || data.status || "").toLowerCase();
+      if (!res.ok && res.status !== 409) {
+        throw new Error(data.erro || `Falha ao publicar comando (${res.status})`);
+      }
 
-      if (ackStatus === "executado" || data.confirmado === true) {
+      let ackStatus = String(data.ack_status || data.status || "").toLowerCase();
+
+      // Aguarda a resposta direta do ESP32 pelo WebSocket MQTT (sem travar o Render)
+      if (ackStatus === "aguardando_ws" && data.comando_id) {
+        if (!silencioso && acaoPendenteRef.current) {
+          acaoPendenteRef.current.comandoId = data.comando_id;
+        }
+        setEnviandoComando(false);
+
+        const resultadoWs = await aguardarAckMqtt(data.comando_id, 10000);
+
+        // Ignora se o usuário trocou de dispositivo ou disparou outro comando nesse meio tempo
+        if (!silencioso && acaoPendenteRef.current?.comandoId !== data.comando_id) {
+          return resultadoWs === "executado";
+        }
+
+        ackStatus = resultadoWs;
+
+        if (resultadoWs === "executado" || resultadoWs === "recusado") {
+          apiFetch(`/api/comandos/${encodeURIComponent(data.comando_id)}/confirmar`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              device_id: devIdNorm,
+              status: resultadoWs,
+            }),
+          }).catch(() => {});
+        }
+      }
+
+      if (ackStatus === "executado" || data.confirmado === true || ackStatus === "confirmado_por_telemetria") {
         if (!silencioso) {
           definirStatusComandoTemporario({
             estado: "executado",
@@ -186,7 +222,6 @@ export function useDispositivos({
           if (acaoPendenteRef.current) {
             acaoPendenteRef.current.ackConfirmado = true;
           }
-          // Garante liberação mesmo se o estado físico já estava igual ou a telemetria atrasar
           timerConclusaoAcaoRef.current = setTimeout(() => {
             finalizarExecucaoComando();
           }, cmd === "SERVO" ? 1400 : 700);
@@ -212,21 +247,17 @@ export function useDispositivos({
         return false;
       }
 
-      if (res.ok) {
-        if (!silencioso) {
-          finalizarExecucaoComando();
-          definirStatusComandoTemporario({
-            estado: "pendente",
-            comando: cmd,
-            mensagem:
-              data.mensagem ||
-              "Comando enviado, mas o ESP32 não respondeu a tempo.",
-          });
-        }
-        return true;
+      if (!silencioso) {
+        finalizarExecucaoComando();
+        definirStatusComandoTemporario({
+          estado: "pendente",
+          comando: cmd,
+          mensagem:
+            data.mensagem ||
+            "Comando enviado, mas o ESP32 não respondeu a tempo.",
+        });
       }
-
-      throw new Error(data.erro || `Falha ao publicar comando (${res.status})`);
+      return true;
     } catch (err) {
       console.error("Erro ao enviar comando via MQTT:", err);
       if (!silencioso) {
@@ -252,7 +283,7 @@ export function useDispositivos({
     });
   }
 
-  // --- AÇÕES DA GAVETA DE DISPOSITIVOS (PERSISTIDAS NO SQLITE) ---
+  // --- AÇÕES DA GAVETA DE DISPOSITIVOS ---
   async function handleConectarDispositivo(dev) {
     const devNorm = normalizarDispositivo(dev);
 

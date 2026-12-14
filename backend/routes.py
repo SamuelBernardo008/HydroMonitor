@@ -13,13 +13,14 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from config import (
     GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET,
     PROFUNDIDADE_PADRAO_CM, PROFUNDIDADE_MIN_CM, PROFUNDIDADE_MAX_CM,
-    MQTT_TOPIC_PREFIX, ZONAS_SP_VALIDAS, COMANDO_ACK_TIMEOUT_S,
+    MQTT_TOPIC_PREFIX, ZONAS_SP_VALIDAS,
     LIMIAR_ALERTA_ZONA_DISPOSITIVOS,
 )
 from database import (
     DB_INTEGRITY_ERRORS,
     get_db_connection,
     registrar_comando_enviado,
+    registrar_ack_comando,
     obter_comando_por_id,
     verificar_cep_dispositivo_em_outra_conta,
     calcular_percentual_reservatorio,
@@ -791,7 +792,6 @@ def enviar_comando():
     if not mqtt_service.garantir_conexao_mqtt(timeout_s=5.0):
         return jsonify({"erro": "Cliente MQTT do servidor ainda está conectando ao broker."}), 503
 
-    mqtt_service.assinar_dispositivo(device_id)
     topico_destino = f"{MQTT_TOPIC_PREFIX}/{device_id}/comandos"
 
     if comando.startswith("PROFUNDIDADE:"):
@@ -809,34 +809,45 @@ def enviar_comando():
     payload_mqtt = f"{comando_id}|{comando}"
 
     registrar_comando_enviado(device_id, comando, comando_id)
-    mqtt_service.preparar_espera_ack(comando_id)
 
     info = mqtt_service.mqtt_client_global.publish(topico_destino, payload=payload_mqtt, qos=1)
     if info.rc != mqtt.MQTT_ERR_SUCCESS:
-        mqtt_service.aguardar_ack_comando(comando_id, timeout_s=0.0)
         return jsonify({"erro": f"Falha ao publicar comando MQTT (rc={info.rc})"}), 502
 
-    ack_status = mqtt_service.aguardar_ack_comando(comando_id, timeout_s=COMANDO_ACK_TIMEOUT_S)
-
-    if ack_status == "recusado":
-        return jsonify({
-            "erro": "Comando recusado pelo dispositivo (proteção ativa ou falha de leitura).",
-            "status": "recusado",
-            "ack_status": "recusado",
-            "confirmado": False,
-            "comando_id": comando_id,
-            "device_id": device_id,
-            "comando": comando,
-        }), 409
-
     return jsonify({
-        "status": "ok",
-        "ack_status": ack_status or "pendente",
-        "confirmado": ack_status == "executado",
+        "status": "enviado",
+        "ack_status": "aguardando_ws",
         "comando_id": comando_id,
         "device_id": device_id,
         "comando": comando,
-    }), 201
+    }), 202
+
+
+@api.route("/api/comandos/<comando_id>/confirmar", methods=["POST"])
+def confirmar_comando_frontend(comando_id):
+    auth_user = obter_usuario_autenticado()
+    if not auth_user:
+        return jsonify({"erro": "Sessão inválida ou expirada. Faça login novamente."}), 401
+
+    dados = request.get_json(silent=True) or {}
+    device_id = (dados.get("device_id") or "HS-001").strip().upper()
+    status_ack = (dados.get("status") or "executado").strip().lower()
+
+    if status_ack not in {"executado", "recusado"}:
+        return jsonify({"erro": "Status inválido."}), 400
+
+    conn = get_db_connection()
+    vinculado = conn.execute(
+        "SELECT 1 FROM dispositivos WHERE usuario_id = ? AND UPPER(device_id) = ? LIMIT 1",
+        (int(auth_user["user_id"]), device_id),
+    ).fetchone()
+    conn.close()
+
+    if not vinculado:
+        return jsonify({"erro": "Acesso negado a este dispositivo."}), 403
+
+    atualizado = registrar_ack_comando(device_id, comando_id, status_ack)
+    return jsonify({"confirmado": atualizado, "status": status_ack}), 200
 
 
 @api.route("/api/comandos/<comando_id>", methods=["GET"])
