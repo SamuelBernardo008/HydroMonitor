@@ -109,7 +109,7 @@ export default function Dashboard({ usuario, onLogout, onAtualizarUsuario }) {
   const [periodoGrafico, setPeriodoGrafico] = useState("todos");
   const [servidorAtivo, setServidorAtivo] = useState(false);
   const [theme, setTheme] = useState(() => {
-    return localStorage.getItem("hydrosaver-theme") || "dark";
+    return localStorage.getItem("hydrosaver-theme") || "ocean";
   });
   const [paginaAtual, setPaginaAtual] = useState("dashboard");
 

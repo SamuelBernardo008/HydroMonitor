@@ -40,4 +40,3 @@ frontend/src/setupTests.js
 .vscode/
 .DS_Store
 Thumbs.db
-backend/limparbanco.py
