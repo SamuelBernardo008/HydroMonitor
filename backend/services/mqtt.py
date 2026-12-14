@@ -1,8 +1,10 @@
 """Cliente MQTT e estado compartilhado da conexão, telemetria e confirmação ACK."""
 import json
 import os
+import ssl
 import threading
 import time
+import uuid
 
 import paho.mqtt.client as mqtt
 
@@ -24,6 +26,7 @@ from database import (
 
 mqtt_client_global = None
 ultimo_ping_mqtt_por_device: dict[str, float] = {}
+_mqtt_iniciado = False
 
 _ack_lock = threading.Lock()
 _ack_eventos: dict[str, threading.Event] = {}
@@ -76,13 +79,13 @@ def obter_status_mqtt_dispositivo(device_id: str) -> bool:
 
 
 def on_connect(client, userdata, flags, reason_code, properties=None):
-    print(f"[MQTT] Conectado ao broker {MQTT_BROKER} (código: {reason_code})")
+    print(f"[MQTT] Conectado ao broker {MQTT_BROKER}:{MQTT_PORT} (código: {reason_code})", flush=True)
     client.subscribe(TOPICO_TELEMETRIA_WILDCARD)
     client.subscribe(TOPICO_ACK_WILDCARD, qos=1)
 
 
 def on_disconnect(client, userdata, disconnect_flags=None, reason_code=None, properties=None):
-    print(f"[MQTT] Desconectado do broker {MQTT_BROKER} (código: {reason_code})")
+    print(f"[MQTT] Desconectado do broker {MQTT_BROKER}:{MQTT_PORT} (código: {reason_code})", flush=True)
     ultimo_ping_mqtt_por_device.clear()
 
 
@@ -124,25 +127,44 @@ def on_message(client, userdata, msg):
         salvar_leitura_no_banco(device_id, dados)
         sincronizar_unidade_mapa(device_id, dados)
     except Exception as e:
-        print(f"[MQTT] Erro ao processar mensagem ({msg.topic}): {e}")
+        print(f"[MQTT] Erro ao processar mensagem ({msg.topic}): {e}", flush=True)
 
 
 def loop_mqtt_worker():
     global mqtt_client_global
-    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
-    client.on_connect = on_connect
-    client.on_disconnect = on_disconnect
-    client.on_message = on_message
-    client.reconnect_delay_set(min_delay=1, max_delay=15)
-    mqtt_client_global = client
-    try:
-        client.connect(MQTT_BROKER, MQTT_PORT, 60)
-        client.loop_forever()
-    except Exception as e:
-        print(f"[MQTT] Erro na thread de conexão MQTT: {e}")
+    porta = int(MQTT_PORT)
+    usuario_mqtt = os.getenv("MQTT_USERNAME") or os.getenv("MQTT_USER")
+    senha_mqtt = os.getenv("MQTT_PASSWORD") or os.getenv("MQTT_PASS")
+
+    while True:
+        try:
+            client_id = f"hydromonitor-srv-{uuid.uuid4().hex[:8]}"
+            client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=client_id)
+            client.on_connect = on_connect
+            client.on_disconnect = on_disconnect
+            client.on_message = on_message
+            client.reconnect_delay_set(min_delay=1, max_delay=15)
+
+            if usuario_mqtt:
+                client.username_pw_set(usuario_mqtt, senha_mqtt)
+
+            if porta == 8883:
+                client.tls_set(cert_reqs=ssl.CERT_REQUIRED)
+
+            mqtt_client_global = client
+            print(f"[MQTT] Conectando em {MQTT_BROKER}:{porta} (client_id={client_id})...", flush=True)
+            client.connect(MQTT_BROKER, porta, 60)
+            client.loop_forever()
+        except Exception as e:
+            print(f"[MQTT] Falha na conexão com {MQTT_BROKER}:{porta} -> {e}. Tentando novamente em 5s...", flush=True)
+            time.sleep(5)
 
 
 def iniciar_mqtt(app):
+    global _mqtt_iniciado
+    if _mqtt_iniciado:
+        return
     if os.environ.get("WERKZEUG_RUN_MAIN") == "true" or not app.debug:
+        _mqtt_iniciado = True
         thread = threading.Thread(target=loop_mqtt_worker, daemon=True)
         thread.start()
