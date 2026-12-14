@@ -39,6 +39,7 @@ _conectado_event = threading.Event()
 _ack_lock = threading.Lock()
 _ack_eventos: dict[str, threading.Event] = {}
 _ack_resultados: dict[str, str] = {}
+_acks_processados: dict[str, float] = {}
 
 
 def on_connect(client, userdata, flags, reason_code, properties=None):
@@ -62,7 +63,7 @@ def on_message(client, userdata, msg):
 
         device_id = partes[1].strip().upper()
         canal = partes[2]
-        payload_str = msg.payload.decode("utf-8")
+        payload_str = msg.payload.decode("utf-8", errors="ignore")
 
         if canal == "ack":
             _processar_mensagem_ack(device_id, payload_str)
@@ -72,6 +73,9 @@ def on_message(client, userdata, msg):
             return
 
         dados = json.loads(payload_str)
+
+        if dados.get("ack_id") and dados.get("ack_status"):
+            _processar_mensagem_ack(device_id, f"{dados['ack_id']}|{dados['ack_status']}")
 
         ultimo_ping_mqtt_por_device[device_id] = time.time()
 
@@ -127,17 +131,31 @@ def obter_status_mqtt_dispositivo(device_id: str) -> bool:
 
 
 def _processar_mensagem_ack(device_id: str, payload_str: str):
-    _log_mqtt(f"[MQTT] ACK bruto de {device_id}: {payload_str!r}")
-    partes_ack = payload_str.strip().split("|", 1)
+    payload_limpo = payload_str.replace("\x00", "").strip()
+    partes_ack = payload_limpo.split("|", 1)
     if len(partes_ack) != 2:
+        _log_mqtt(f"[MQTT] ACK ignorado (sem separador '|'): {payload_limpo!r}")
         return
 
     comando_id = partes_ack[0].strip().lower()
     resultado = partes_ack[1].strip().lower()
     if len(comando_id) != 32 or resultado not in {"executado", "recusado"}:
-        _log_mqtt(f"[MQTT] ACK ignorado (len_id={len(comando_id)}, resultado={resultado!r})")
+        _log_mqtt(
+            f"[MQTT] ACK ignorado (len_id={len(comando_id)}, id={comando_id!r}, resultado={resultado!r})"
+        )
         return
 
+    agora = time.time()
+    with _ack_lock:
+        if comando_id in _acks_processados:
+            return
+        _acks_processados[comando_id] = agora
+        if len(_acks_processados) > 200:
+            expirados = [k for k, ts in _acks_processados.items() if agora - ts > 120]
+            for k in expirados:
+                _acks_processados.pop(k, None)
+
+    _log_mqtt(f"[MQTT] ACK confirmado de {device_id}: {comando_id} -> {resultado}")
     _notificar_ack_recebido(comando_id, resultado)
     registrar_ack_comando(device_id, comando_id, resultado)
 
