@@ -25,7 +25,7 @@ const LIMIAR_ZONA_CEGA_CM = 4;
 
 function formatarDataHoraBrasilia(raw) {
   if (!raw) return "--";
-  const texto = String(raw).trim();
+  const texto = String(raw).trim().replace(/([+-]\d{2}:?\d{2})[zZ]$/, "$1");
   const iso = /(?:[zZ]|[+-]\d{2}:?\d{2})$/.test(texto)
     ? texto.replace(" ", "T")
     : `${texto.replace(" ", "T")}Z`;

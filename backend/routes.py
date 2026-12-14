@@ -746,10 +746,12 @@ def get_historico():
     historico = []
     for r in reversed(rows):
         ts_raw = str(r[1] or "").strip()
+        ts_limpo = re.sub(r"([+-]\d{2}:?\d{2})[zZ]$", r"\1", ts_raw)
+        tem_fuso = bool(re.search(r"(?:[zZ]|[+-]\d{2}:?\d{2})$", ts_limpo))
         ts_iso = (
-            ts_raw
-            if not ts_raw or ts_raw.endswith("Z") or "+" in ts_raw
-            else f"{ts_raw.replace(' ', 'T')}Z"
+            ts_limpo
+            if not ts_limpo or tem_fuso
+            else f"{ts_limpo.replace(' ', 'T')}Z"
         )
         historico.append({
             "id": r[0],
