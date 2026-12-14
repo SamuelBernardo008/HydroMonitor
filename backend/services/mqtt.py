@@ -136,8 +136,8 @@ def _processar_mensagem_ack(device_id: str, payload_str: str):
     if len(comando_id) != 32 or resultado not in {"executado", "recusado"}:
         return
 
-    registrar_ack_comando(device_id, comando_id, resultado)
     _notificar_ack_recebido(comando_id, resultado)
+    registrar_ack_comando(device_id, comando_id, resultado)
 
 
 def _criar_cliente(transporte: str, porta: int) -> tuple[mqtt.Client, str]:
