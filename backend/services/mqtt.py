@@ -2,6 +2,7 @@
 import json
 import os
 import ssl
+import sys
 import threading
 import time
 import uuid
@@ -24,9 +25,64 @@ from database import (
 )
 
 
-mqtt_client_global = None
+def _log_mqtt(mensagem: str):
+    print(mensagem, file=sys.stderr, flush=True)
+
+
+def on_connect(client, userdata, flags, reason_code, properties=None):
+    _log_mqtt(f"[MQTT] Conectado ao broker {MQTT_BROKER} (código: {reason_code})")
+    client.subscribe(TOPICO_TELEMETRIA_WILDCARD)
+    client.subscribe(TOPICO_ACK_WILDCARD, qos=1)
+
+
+def on_disconnect(client, userdata, disconnect_flags=None, reason_code=None, properties=None):
+    _log_mqtt(f"[MQTT] Desconectado do broker {MQTT_BROKER} (código: {reason_code})")
+    ultimo_ping_mqtt_por_device.clear()
+
+
+def on_message(client, userdata, msg):
+    try:
+        partes = msg.topic.split("/")
+        if len(partes) != 3 or partes[0] != MQTT_TOPIC_PREFIX:
+            return
+
+        device_id = partes[1].strip().upper()
+        canal = partes[2]
+        payload_str = msg.payload.decode("utf-8")
+
+        if canal == "ack":
+            _processar_mensagem_ack(device_id, payload_str)
+            return
+
+        if canal != "dados":
+            return
+
+        dados = json.loads(payload_str)
+
+        ultimo_ping_mqtt_por_device[device_id] = time.time()
+
+        salvar_leitura_no_banco(device_id, dados)
+        sincronizar_unidade_mapa(device_id, dados)
+    except Exception as e:
+        _log_mqtt(f"[MQTT] Erro ao processar mensagem ({msg.topic}): {e}")
+
+
+# Instanciado já no import para que routes.py nunca receba None
+_client_id_servidor = f"hydromonitor-srv-{uuid.uuid4().hex[:8]}"
+mqtt_client_global = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=_client_id_servidor)
+mqtt_client_global.on_connect = on_connect
+mqtt_client_global.on_disconnect = on_disconnect
+mqtt_client_global.on_message = on_message
+mqtt_client_global.reconnect_delay_set(min_delay=1, max_delay=15)
+
+_usuario_mqtt = os.getenv("MQTT_USERNAME") or os.getenv("MQTT_USER")
+_senha_mqtt = os.getenv("MQTT_PASSWORD") or os.getenv("MQTT_PASS")
+if _usuario_mqtt:
+    mqtt_client_global.username_pw_set(_usuario_mqtt, _senha_mqtt)
+
 ultimo_ping_mqtt_por_device: dict[str, float] = {}
 _mqtt_iniciado = False
+_tls_configurado = False
 
 _ack_lock = threading.Lock()
 _ack_eventos: dict[str, threading.Event] = {}
@@ -78,17 +134,6 @@ def obter_status_mqtt_dispositivo(device_id: str) -> bool:
     return (time.time() - ultimo_ping) <= MQTT_TELEMETRIA_TIMEOUT_S
 
 
-def on_connect(client, userdata, flags, reason_code, properties=None):
-    print(f"[MQTT] Conectado ao broker {MQTT_BROKER}:{MQTT_PORT} (código: {reason_code})", flush=True)
-    client.subscribe(TOPICO_TELEMETRIA_WILDCARD)
-    client.subscribe(TOPICO_ACK_WILDCARD, qos=1)
-
-
-def on_disconnect(client, userdata, disconnect_flags=None, reason_code=None, properties=None):
-    print(f"[MQTT] Desconectado do broker {MQTT_BROKER}:{MQTT_PORT} (código: {reason_code})", flush=True)
-    ultimo_ping_mqtt_por_device.clear()
-
-
 def _processar_mensagem_ack(device_id: str, payload_str: str):
     partes_ack = payload_str.strip().split("|", 1)
     if len(partes_ack) != 2:
@@ -103,61 +148,26 @@ def _processar_mensagem_ack(device_id: str, payload_str: str):
     _notificar_ack_recebido(comando_id, resultado)
 
 
-def on_message(client, userdata, msg):
-    try:
-        partes = msg.topic.split("/")
-        if len(partes) != 3 or partes[0] != MQTT_TOPIC_PREFIX:
-            return
-
-        device_id = partes[1].strip().upper()
-        canal = partes[2]
-        payload_str = msg.payload.decode("utf-8")
-
-        if canal == "ack":
-            _processar_mensagem_ack(device_id, payload_str)
-            return
-
-        if canal != "dados":
-            return
-
-        dados = json.loads(payload_str)
-
-        ultimo_ping_mqtt_por_device[device_id] = time.time()
-
-        salvar_leitura_no_banco(device_id, dados)
-        sincronizar_unidade_mapa(device_id, dados)
-    except Exception as e:
-        print(f"[MQTT] Erro ao processar mensagem ({msg.topic}): {e}", flush=True)
-
-
 def loop_mqtt_worker():
-    global mqtt_client_global
-    porta = int(MQTT_PORT)
-    usuario_mqtt = os.getenv("MQTT_USERNAME") or os.getenv("MQTT_USER")
-    senha_mqtt = os.getenv("MQTT_PASSWORD") or os.getenv("MQTT_PASS")
+    global _tls_configurado
+    porta_padrao = int(MQTT_PORT)
+    portas_tentativa = [porta_padrao, 8883] if porta_padrao == 1883 else [porta_padrao]
+    indice = 0
 
     while True:
+        porta = portas_tentativa[indice % len(portas_tentativa)]
+        indice += 1
         try:
-            client_id = f"hydromonitor-srv-{uuid.uuid4().hex[:8]}"
-            client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=client_id)
-            client.on_connect = on_connect
-            client.on_disconnect = on_disconnect
-            client.on_message = on_message
-            client.reconnect_delay_set(min_delay=1, max_delay=15)
+            if porta == 8883 and not _tls_configurado:
+                mqtt_client_global.tls_set(cert_reqs=ssl.CERT_REQUIRED)
+                _tls_configurado = True
 
-            if usuario_mqtt:
-                client.username_pw_set(usuario_mqtt, senha_mqtt)
-
-            if porta == 8883:
-                client.tls_set(cert_reqs=ssl.CERT_REQUIRED)
-
-            mqtt_client_global = client
-            print(f"[MQTT] Conectando em {MQTT_BROKER}:{porta} (client_id={client_id})...", flush=True)
-            client.connect(MQTT_BROKER, porta, 60)
-            client.loop_forever()
+            _log_mqtt(f"[MQTT] Conectando em {MQTT_BROKER}:{porta} (client_id={_client_id_servidor})...")
+            mqtt_client_global.connect(MQTT_BROKER, porta, 60)
+            mqtt_client_global.loop_forever()
         except Exception as e:
-            print(f"[MQTT] Falha na conexão com {MQTT_BROKER}:{porta} -> {e}. Tentando novamente em 5s...", flush=True)
-            time.sleep(5)
+            _log_mqtt(f"[MQTT] Falha em {MQTT_BROKER}:{porta} -> {e}. Tentando novamente em 3s...")
+            time.sleep(3)
 
 
 def iniciar_mqtt(app):
