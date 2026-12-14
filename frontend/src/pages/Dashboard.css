@@ -1111,7 +1111,8 @@ body,
 .chart-container {
   position: relative;
   flex: 1;
-  min-height: 290px;
+  min-height: 266px;
+  max-height: 360px;
 }
 
 /* Parâmetros de operação */
