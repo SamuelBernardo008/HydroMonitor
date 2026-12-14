@@ -788,7 +788,7 @@ def enviar_comando():
     if not vinculado:
         return jsonify({"erro": "Você não tem permissão para enviar comandos a este dispositivo."}), 403
 
-    if mqtt_service.mqtt_client_global is None or not mqtt_service.mqtt_client_global.is_connected():
+    if not mqtt_service.garantir_conexao_mqtt(timeout_s=5.0):
         return jsonify({"erro": "Cliente MQTT do servidor ainda está conectando ao broker."}), 503
 
     topico_destino = f"{MQTT_TOPIC_PREFIX}/{device_id}/comandos"
