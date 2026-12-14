@@ -1,20 +1,24 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { apiFetch } from "../services/api";
 import { HISTORICO_INTERVALO_MS } from "../config";
 
-// Busca os registros do dispositivo selecionado; o gráfico decide como exibi-los.
+const INTERVALO_MINIMO_MS = 30000;
+
 export function useHistorico(dispositivoAtivo, setServidorAtivo) {
   const [historico, setHistorico] = useState([]);
+  const deviceId = dispositivoAtivo?.id ?? null;
+  const emAndamentoRef = useRef(false);
 
-  // --- BUSCA HISTÓRICO DO BANCO DE DADOS (API FLASK) ---
   const carregarHistorico = useCallback(async () => {
-    if (!dispositivoAtivo) {
+    if (!deviceId) {
       setHistorico([]);
       return;
     }
+    if (emAndamentoRef.current) return;
 
+    emAndamentoRef.current = true;
     try {
-      const query = encodeURIComponent(dispositivoAtivo.id);
+      const query = encodeURIComponent(deviceId);
       const res = await apiFetch(`/api/historico?device_id=${query}`);
       if (!res.ok) throw new Error("Servidor offline");
       const resposta = await res.json();
@@ -22,21 +26,34 @@ export function useHistorico(dispositivoAtivo, setServidorAtivo) {
       setServidorAtivo(true);
 
       const lista = Array.isArray(resposta) ? resposta : resposta.historico || [];
-      setHistorico(lista);
-
+      setHistorico((prev) => {
+        if (
+          prev.length === lista.length &&
+          prev[prev.length - 1]?.id === lista[lista.length - 1]?.id
+        ) {
+          return prev;
+        }
+        return lista;
+      });
     } catch (err) {
       console.error("Erro ao carregar histórico:", err);
       setServidorAtivo(false);
+    } finally {
+      emAndamentoRef.current = false;
     }
-  }, [dispositivoAtivo]);
+  }, [deviceId, setServidorAtivo]);
 
   useEffect(() => {
     carregarHistorico();
-    if (!dispositivoAtivo) return;
+    if (!deviceId) return;
 
-    const timer = setInterval(carregarHistorico, HISTORICO_INTERVALO_MS);
+    const intervaloSeguro = Math.max(
+      Number(HISTORICO_INTERVALO_MS) || INTERVALO_MINIMO_MS,
+      INTERVALO_MINIMO_MS
+    );
+    const timer = setInterval(carregarHistorico, intervaloSeguro);
     return () => clearInterval(timer);
-  }, [carregarHistorico, dispositivoAtivo]);
+  }, [carregarHistorico, deviceId]);
 
   return { historico, setHistorico, carregarHistorico };
 }

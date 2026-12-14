@@ -121,10 +121,31 @@ const CHART_PALETTES = {
   },
 };
 
+function parseTimestampUtc(raw) {
+  if (!raw) return NaN;
+  const texto = String(raw).trim();
+  const iso = /[zZ]|[+-]\d{2}:?\d{2}$/.test(texto)
+    ? texto.replace(" ", "T")
+    : `${texto.replace(" ", "T")}Z`;
+  return Date.parse(iso);
+}
+
+function formatarHoraBrasilia(raw) {
+  const ms = parseTimestampUtc(raw);
+  if (!Number.isFinite(ms)) {
+    return raw ? String(raw).split(" ")[1] || String(raw) : "";
+  }
+  return new Date(ms).toLocaleTimeString("pt-BR", {
+    timeZone: "America/Sao_Paulo",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+}
+
 const zonaCegaPlugin = {
   id: "zonaCegaPlugin",
 
-  // 1. Faixa sombreada fica atrás da linha para não lavar as cores do gráfico
   beforeDatasetsDraw(chart, _args, pluginOptions) {
     const { ctx, chartArea, scales } = chart;
     const yScale = scales?.y;
@@ -150,7 +171,6 @@ const zonaCegaPlugin = {
     }
   },
 
-  // 2. Linha tracejada de limite (4 cm) e pulso nos pontos críticos, sem caixa cobrindo o gráfico
   afterDatasetsDraw(chart, _args, pluginOptions) {
     const { ctx, chartArea, scales } = chart;
     const yScale = scales?.y;
@@ -163,7 +183,6 @@ const zonaCegaPlugin = {
 
     ctx.save();
 
-    // Pulso visual sutil nos pontos que entraram na zona cega (< 4 cm)
     const meta = chart.getDatasetMeta(0);
     const valores = chart.data?.datasets?.[0]?.data || [];
     if (meta?.data?.length && pulsePhase > 0) {
@@ -191,7 +210,6 @@ const zonaCegaPlugin = {
       });
     }
 
-    // Linha tracejada da Zona Cega (sem rótulo flutuante tampando os pontos)
     if (yLimit >= chartArea.top && yLimit <= chartArea.bottom) {
       ctx.beginPath();
       ctx.setLineDash([6, 5]);
@@ -236,8 +254,8 @@ export default function GraficoHistorico({
     if (!periodo || periodoGrafico === "todos") return historico;
     const agora = Date.now();
     return historico.filter((row) => {
-      const ts = Date.parse(String(row.timestamp || "").replace(" ", "T"));
-      return Number.isFinite(ts) && ts <= agora && agora - ts <= periodo.ms;
+      const ts = parseTimestampUtc(row.timestamp);
+      return Number.isFinite(ts) && ts <= agora + 60000 && agora - ts <= periodo.ms;
     });
   }, [historico, periodoGrafico]);
 
@@ -246,7 +264,6 @@ export default function GraficoHistorico({
     [listaFiltrada]
   );
 
-  // --- INICIALIZAÇÃO DO GRÁFICO (Chart.js) ---
   useEffect(() => {
     if (!canvasRef.current) return;
     const initialTheme = localStorage.getItem("hydrosaver-theme") || "dark";
@@ -390,12 +407,8 @@ export default function GraficoHistorico({
       },
     });
 
-    // Animação contínua leve da linha da zona cega e do pulso nos pontos < 4 cm
     let rafId = null;
     let ultimoFrame = 0;
-    const prefersReducedMotion =
-      typeof window !== "undefined" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
     const animarSobreposicao = (timestamp) => {
       const chart = chartRef.current;
@@ -411,9 +424,7 @@ export default function GraficoHistorico({
       rafId = requestAnimationFrame(animarSobreposicao);
     };
 
-    if (!prefersReducedMotion) {
-      rafId = requestAnimationFrame(animarSobreposicao);
-    }
+    rafId = requestAnimationFrame(animarSobreposicao);
 
     return () => {
       if (rafId) cancelAnimationFrame(rafId);
@@ -424,7 +435,6 @@ export default function GraficoHistorico({
     };
   }, []);
 
-  // Sincroniza dados filtrados + tema + estilo dos pontos < 4 cm.
   useEffect(() => {
     const chart = chartRef.current;
     if (!chart?.canvas) return;
@@ -432,9 +442,7 @@ export default function GraficoHistorico({
     const palette = CHART_PALETTES[theme] || CHART_PALETTES.ocean;
     paletteRef.current = palette;
 
-    const labels = listaFiltrada.map((row) =>
-      row.timestamp ? row.timestamp.split(" ")[1] || row.timestamp : ""
-    );
+    const labels = listaFiltrada.map((row) => formatarHoraBrasilia(row.timestamp));
     const valores = listaFiltrada.map((row) => obterDistancia(row));
     const raioNormal = listaFiltrada.length > 45 ? 2.4 : 3;
 

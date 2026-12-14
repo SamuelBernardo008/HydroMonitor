@@ -10,7 +10,7 @@ from services.mqtt import iniciar_mqtt
 
 app = Flask(__name__)
 app.config["SECRET_KEY"] = SECRET_KEY
-CORS(app)
+CORS(app, max_age=86400)
 app.register_blueprint(api)
 
 init_db()
@@ -21,8 +21,6 @@ def health_check():
     return jsonify({"status": "ok"}), 200
 
 
-# Inicia o cliente MQTT tanto no Gunicorn (nuvem) quanto no servidor local,
-# sem duplicar a conexão quando o reloader do Flask estiver ativo.
 if not FLASK_DEBUG or os.environ.get("WERKZEUG_RUN_MAIN") == "true" or __name__ != "__main__":
     iniciar_mqtt(app)
 

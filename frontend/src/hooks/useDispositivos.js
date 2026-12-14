@@ -19,6 +19,33 @@ function normalizarDispositivo(dev) {
   };
 }
 
+function obterChaveCache(usuarioId) {
+  return usuarioId ? `hydrosaver-devices-${usuarioId}` : null;
+}
+
+function lerCacheDispositivos(usuarioId) {
+  const chave = obterChaveCache(usuarioId);
+  if (!chave) return [];
+  try {
+    const bruto = localStorage.getItem(chave);
+    if (!bruto) return [];
+    const parsed = JSON.parse(bruto);
+    return Array.isArray(parsed) ? parsed.map(normalizarDispositivo).filter(Boolean) : [];
+  } catch {
+    return [];
+  }
+}
+
+function salvarCacheDispositivos(usuarioId, lista) {
+  const chave = obterChaveCache(usuarioId);
+  if (!chave) return;
+  try {
+    localStorage.setItem(chave, JSON.stringify(lista));
+  } catch {
+    // Ignora falha de quota do storage
+  }
+}
+
 function obterMensagemAckExecutado(cmd, mensagemServidor) {
   if (mensagemServidor) return mensagemServidor;
   if (cmd === "MUTE") return "Alarme atualizado no ESP32.";
@@ -26,12 +53,11 @@ function obterMensagemAckExecutado(cmd, mensagemServidor) {
   return "Comando executado pelo ESP32.";
 }
 
-// O aparelho ativo e a disponibilidade do servidor são compartilhados pelos hooks.
 export function useDispositivos({
   usuario, dispositivoAtivo, setDispositivoAtivo, mqttConectado,
   telemetria = null, setTelemetria, setHistorico, setServidorAtivo, setDrawerAberto,
 }) {
-  const [dispositivos, setDispositivos] = useState([]);
+  const [dispositivos, setDispositivos] = useState(() => lerCacheDispositivos(usuario?.id));
   const [enviandoComando, setEnviandoComando] = useState(false);
   const [comandoEmExecucao, setComandoEmExecucao] = useState(null);
   const [statusComando, setStatusComando] = useState(null);
@@ -39,6 +65,21 @@ export function useDispositivos({
   const timerStatusComandoRef = useRef(null);
   const timerConclusaoAcaoRef = useRef(null);
   const acaoPendenteRef = useRef(null);
+  const usuarioId = usuario?.id ?? null;
+
+  useEffect(() => {
+    if (!usuarioId) {
+      setDispositivos([]);
+      setDispositivoAtivo(null);
+      return;
+    }
+    const cache = lerCacheDispositivos(usuarioId);
+    if (cache.length > 0) {
+      setDispositivos(cache);
+      const ativoCache = cache.find((d) => d.conectado) || null;
+      setDispositivoAtivo((prev) => prev || ativoCache);
+    }
+  }, [usuarioId, setDispositivoAtivo]);
 
   const finalizarExecucaoComando = useCallback(() => {
     if (timerConclusaoAcaoRef.current) {
@@ -83,7 +124,6 @@ export function useDispositivos({
     };
   }, []);
 
-  // Libera o botão assim que a telemetria confirmar que o servo terminou de mover ou o alarme silenciou
   useEffect(() => {
     const pendente = acaoPendenteRef.current;
     if (!pendente || !pendente.ackConfirmado || !telemetria) return;
@@ -106,9 +146,8 @@ export function useDispositivos({
     }
   }, [telemetria, finalizarExecucaoComando]);
 
-  // --- CARREGA OS DISPOSITIVOS DA CONTA DO USUÁRIO NO BANCO ---
   const carregarDispositivosUsuario = useCallback(async () => {
-    if (!usuario?.id) {
+    if (!usuarioId) {
       setDispositivos([]);
       setDispositivoAtivo(null);
       return;
@@ -116,7 +155,7 @@ export function useDispositivos({
 
     try {
       const res = await apiFetch(
-        `/api/dispositivos?usuario_id=${encodeURIComponent(usuario.id)}`
+        `/api/dispositivos?usuario_id=${encodeURIComponent(usuarioId)}`
       );
       if (!res.ok) throw new Error("Falha ao buscar dispositivos");
       const data = await res.json();
@@ -124,20 +163,31 @@ export function useDispositivos({
 
       const lista = (data.dispositivos || []).map(normalizarDispositivo);
       setDispositivos(lista);
+      salvarCacheDispositivos(usuarioId, lista);
 
       const ativoNoBanco = lista.find((d) => d.conectado) || null;
-      setDispositivoAtivo(ativoNoBanco);
+      setDispositivoAtivo((prev) => {
+        if (!ativoNoBanco) return null;
+        if (
+          prev &&
+          prev.id === ativoNoBanco.id &&
+          prev.nome === ativoNoBanco.nome &&
+          prev.profundidade === ativoNoBanco.profundidade
+        ) {
+          return prev;
+        }
+        return ativoNoBanco;
+      });
     } catch (err) {
       console.error("Erro ao carregar dispositivos da conta:", err);
       setServidorAtivo(false);
     }
-  }, [usuario?.id]);
+  }, [usuarioId, setDispositivoAtivo, setServidorAtivo]);
 
   useEffect(() => {
     carregarDispositivosUsuario();
   }, [carregarDispositivosUsuario]);
 
-  // --- COMANDOS VIA API REST -> MQTT + CONFIRMAÇÃO ACK VIA WEBSOCKET ---
   async function enviarComandoParaDispositivo(deviceId, cmd, opcoes = {}) {
     const { silencioso = false } = opcoes;
     if (!deviceId || !mqttConectado) return false;
@@ -184,7 +234,6 @@ export function useDispositivos({
 
       let ackStatus = String(data.ack_status || data.status || "").toLowerCase();
 
-      // Aguarda a resposta direta do ESP32 pelo WebSocket MQTT (sem travar o Render)
       if (ackStatus === "aguardando_ws" && data.comando_id) {
         if (!silencioso && acaoPendenteRef.current) {
           acaoPendenteRef.current.comandoId = data.comando_id;
@@ -193,7 +242,6 @@ export function useDispositivos({
 
         const resultadoWs = await aguardarAckMqtt(data.comando_id, 10000);
 
-        // Ignora se o usuário trocou de dispositivo ou disparou outro comando nesse meio tempo
         if (!silencioso && acaoPendenteRef.current?.comandoId !== data.comando_id) {
           return resultadoWs === "executado";
         }
@@ -283,7 +331,6 @@ export function useDispositivos({
     });
   }
 
-  // --- AÇÕES DA GAVETA DE DISPOSITIVOS ---
   async function handleConectarDispositivo(dev) {
     const devNorm = normalizarDispositivo(dev);
 
@@ -291,9 +338,11 @@ export function useDispositivos({
     setTelemetria(null);
     setHistorico([]);
     setDispositivoAtivo(devNorm);
-    setDispositivos((prev) =>
-      prev.map((d) => ({ ...d, conectado: d.id === devNorm.id }))
-    );
+    setDispositivos((prev) => {
+      const atualizada = prev.map((d) => ({ ...d, conectado: d.id === devNorm.id }));
+      salvarCacheDispositivos(usuarioId, atualizada);
+      return atualizada;
+    });
     setDrawerAberto(false);
 
     enviarComandoParaDispositivo(
@@ -302,14 +351,14 @@ export function useDispositivos({
       { silencioso: true }
     );
 
-    if (!usuario?.id) return;
+    if (!usuarioId) return;
     try {
       await apiFetch(
         `/api/dispositivos/${encodeURIComponent(devNorm.id)}/conexao`,
         {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ usuario_id: usuario.id, conectado: true }),
+          body: JSON.stringify({ usuario_id: usuarioId, conectado: true }),
         }
       );
     } catch (err) {
@@ -324,16 +373,20 @@ export function useDispositivos({
     setDispositivoAtivo(null);
     setTelemetria(null);
     setHistorico([]);
-    setDispositivos((prev) => prev.map((d) => ({ ...d, conectado: false })));
+    setDispositivos((prev) => {
+      const atualizada = prev.map((d) => ({ ...d, conectado: false }));
+      salvarCacheDispositivos(usuarioId, atualizada);
+      return atualizada;
+    });
 
-    if (!usuario?.id || !idAtual) return;
+    if (!usuarioId || !idAtual) return;
     try {
       await apiFetch(
         `/api/dispositivos/${encodeURIComponent(idAtual)}/conexao`,
         {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ usuario_id: usuario.id, conectado: false }),
+          body: JSON.stringify({ usuario_id: usuarioId, conectado: false }),
         }
       );
     } catch (err) {
@@ -344,7 +397,7 @@ export function useDispositivos({
   async function handleAdicionarDispositivo(novoDev) {
     const devNorm = normalizarDispositivo({ ...novoDev, conectado: true });
 
-    if (!usuario?.id) {
+    if (!usuarioId) {
       return { ok: false, erro: "Faça login novamente para parear dispositivos." };
     }
 
@@ -353,7 +406,7 @@ export function useDispositivos({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          usuario_id: usuario.id,
+          usuario_id: usuarioId,
           device_id: devNorm.id,
           apelido: devNorm.nome,
           profundidade_cm: devNorm.profundidade,
@@ -373,7 +426,9 @@ export function useDispositivos({
         const semAtual = prev
           .filter((d) => d.id !== salvo.id)
           .map((d) => ({ ...d, conectado: false }));
-        return [...semAtual, salvo];
+        const atualizada = [...semAtual, salvo];
+        salvarCacheDispositivos(usuarioId, atualizada);
+        return atualizada;
       });
 
       limparStatusComando();
@@ -394,11 +449,13 @@ export function useDispositivos({
   }
 
   async function handleAtualizarProfundidade(deviceId, profundidade) {
-    setDispositivos((prev) =>
-      prev.map((d) =>
+    setDispositivos((prev) => {
+      const atualizada = prev.map((d) =>
         d.id === deviceId ? normalizarDispositivo({ ...d, profundidade }) : d
-      )
-    );
+      );
+      salvarCacheDispositivos(usuarioId, atualizada);
+      return atualizada;
+    });
 
     if (dispositivoAtivo?.id === deviceId) {
       setDispositivoAtivo((prev) =>
@@ -406,7 +463,7 @@ export function useDispositivos({
       );
     }
 
-    if (usuario?.id) {
+    if (usuarioId) {
       try {
         await apiFetch(
           `/api/dispositivos/${encodeURIComponent(deviceId)}/profundidade`,
@@ -414,7 +471,7 @@ export function useDispositivos({
             method: "PATCH",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
-              usuario_id: usuario.id,
+              usuario_id: usuarioId,
               profundidade_cm: profundidade,
             }),
           }
@@ -434,7 +491,11 @@ export function useDispositivos({
   }
 
   async function handleRemoverDispositivo(id) {
-    setDispositivos((prev) => prev.filter((d) => d.id !== id));
+    setDispositivos((prev) => {
+      const atualizada = prev.filter((d) => d.id !== id);
+      salvarCacheDispositivos(usuarioId, atualizada);
+      return atualizada;
+    });
     if (dispositivoAtivo?.id === id) {
       limparStatusComando();
       setDispositivoAtivo(null);
@@ -442,10 +503,10 @@ export function useDispositivos({
       setHistorico([]);
     }
 
-    if (!usuario?.id) return;
+    if (!usuarioId) return;
     try {
       await apiFetch(
-        `/api/dispositivos/${encodeURIComponent(id)}?usuario_id=${encodeURIComponent(usuario.id)}`,
+        `/api/dispositivos/${encodeURIComponent(id)}?usuario_id=${encodeURIComponent(usuarioId)}`,
         { method: "DELETE" }
       );
     } catch (err) {

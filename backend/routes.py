@@ -39,6 +39,8 @@ from services.mapa import classificar_zona_por_cep_sp, obter_mananciais_rmsp
 
 api = Blueprint("api", __name__)
 
+_cache_cep: dict[str, dict] = {}
+
 
 def _mesmo_usuario(valor_recebido, auth_user_id: int) -> bool:
     """Confere se um usuario_id opcional enviado pelo cliente coincide com o token."""
@@ -743,9 +745,15 @@ def get_historico():
 
     historico = []
     for r in reversed(rows):
+        ts_raw = str(r[1] or "").strip()
+        ts_iso = (
+            ts_raw
+            if not ts_raw or ts_raw.endswith("Z") or "+" in ts_raw
+            else f"{ts_raw.replace(' ', 'T')}Z"
+        )
         historico.append({
             "id": r[0],
-            "timestamp": r[1],
+            "timestamp": ts_iso,
             "distancia_cm": r[2],
             "luz": r[3],
             "nivel": r[4],
@@ -883,6 +891,9 @@ def consultar_cep_sp(cep):
     if len(cep_limpo) != 8:
         return jsonify({"erro": "CEP inválido. Informe 8 dígitos."}), 400
 
+    if cep_limpo in _cache_cep:
+        return jsonify(_cache_cep[cep_limpo]), 200
+
     prefixo = int(cep_limpo[:3])
     if not ((10 <= prefixo <= 58) or (80 <= prefixo <= 84)):
         return jsonify({"erro": "Este CEP não pertence ao município de São Paulo/SP."}), 422
@@ -893,7 +904,7 @@ def consultar_cep_sp(cep):
     uf = ""
 
     try:
-        resp = http_requests.get(f"https://viacep.com.br/ws/{cep_limpo}/json/", timeout=5)
+        resp = http_requests.get(f"https://viacep.com.br/ws/{cep_limpo}/json/", timeout=4)
         if resp.status_code == 200:
             data = resp.json()
             if data.get("erro"):
@@ -907,7 +918,7 @@ def consultar_cep_sp(cep):
 
     if not cidade:
         try:
-            resp_br = http_requests.get(f"https://brasilapi.com.br/api/cep/v2/{cep_limpo}", timeout=5)
+            resp_br = http_requests.get(f"https://brasilapi.com.br/api/cep/v2/{cep_limpo}", timeout=4)
             if resp_br.status_code == 404:
                 return jsonify({"erro": "CEP não encontrado."}), 404
             if resp_br.status_code == 200:
@@ -927,14 +938,16 @@ def consultar_cep_sp(cep):
     cep_formatado = f"{cep_limpo[:5]}-{cep_limpo[5:]}"
     zona = classificar_zona_por_cep_sp(cep_limpo)
 
-    return jsonify({
+    resultado = {
         "cep": cep_formatado,
         "logradouro": logradouro,
         "bairro": bairro or "Centro",
         "cidade": cidade,
         "uf": uf,
         "zona": zona,
-    }), 200
+    }
+    _cache_cep[cep_limpo] = resultado
+    return jsonify(resultado), 200
 
 
 @api.route("/api/unidades", methods=["POST"])

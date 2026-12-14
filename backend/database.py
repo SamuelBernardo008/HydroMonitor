@@ -7,6 +7,7 @@ from datetime import datetime
 try:
     import psycopg2
     import psycopg2.extras
+    import psycopg2.pool
     HAS_PSYCOPG2 = True
 except ImportError:
     psycopg2 = None
@@ -34,6 +35,20 @@ _TABELAS_COM_ID = {
     "codigos_recuperacao",
     "unidades_sp",
 }
+
+_pg_pool = None
+
+
+def _obter_pool_postgres():
+    global _pg_pool
+    if _pg_pool is None:
+        _pg_pool = psycopg2.pool.ThreadedConnectionPool(
+            minconn=1,
+            maxconn=5,
+            dsn=DATABASE_URL,
+            connect_timeout=10,
+        )
+    return _pg_pool
 
 
 class _PgRow(dict):
@@ -149,8 +164,10 @@ class _PgCursorWrapper:
 
 
 class _PgConnectionWrapper:
-    def __init__(self, raw_conn):
+    def __init__(self, raw_conn, from_pool=False):
         self._conn = raw_conn
+        self._from_pool = from_pool
+        self._closed = False
 
     def cursor(self):
         return _PgCursorWrapper(
@@ -166,16 +183,39 @@ class _PgConnectionWrapper:
         self._conn.commit()
 
     def close(self):
-        self._conn.close()
+        if self._closed:
+            return
+        self._closed = True
+        if self._from_pool and _pg_pool is not None:
+            try:
+                self._conn.rollback()
+                _pg_pool.putconn(self._conn)
+                return
+            except Exception:
+                pass
+        try:
+            self._conn.close()
+        except Exception:
+            pass
 
 
 def get_db_connection(row_factory=None):
-    """Abre conexão com PostgreSQL (se `DATABASE_URL` existir) ou SQLite local."""
+    """Reaproveita conexões PostgreSQL via pool ou abre SQLite local."""
     if USAR_POSTGRES:
         if not HAS_PSYCOPG2:
             raise RuntimeError("DATABASE_URL definida, mas psycopg2-binary não está instalado.")
-        raw_conn = psycopg2.connect(DATABASE_URL)
-        return _PgConnectionWrapper(raw_conn)
+        pool = _obter_pool_postgres()
+        raw_conn = pool.getconn()
+        try:
+            with raw_conn.cursor() as cur:
+                cur.execute("SELECT 1")
+        except Exception:
+            try:
+                pool.putconn(raw_conn, close=True)
+            except Exception:
+                pass
+            raw_conn = pool.getconn()
+        return _PgConnectionWrapper(raw_conn, from_pool=True)
 
     conn = sqlite3.connect(DB_FILE, timeout=15.0)
     if row_factory is not None:
