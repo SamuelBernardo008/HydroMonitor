@@ -23,6 +23,26 @@ import {
 
 const LIMIAR_ZONA_CEGA_CM = 4;
 
+function formatarDataHoraBrasilia(raw) {
+  if (!raw) return "--";
+  const texto = String(raw).trim();
+  const iso = /(?:[zZ]|[+-]\d{2}:?\d{2})$/.test(texto)
+    ? texto.replace(" ", "T")
+    : `${texto.replace(" ", "T")}Z`;
+  const data = new Date(iso);
+  if (Number.isNaN(data.getTime())) return texto;
+
+  return data.toLocaleString("pt-BR", {
+    timeZone: "America/Sao_Paulo",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+}
+
 function obterDistancia(row) {
   const valor = Number(row?.distancia_cm ?? row?.distancia);
   return Number.isFinite(valor) ? valor : null;
@@ -58,18 +78,15 @@ function KpiWaveDecoration({ tone = "accent", id }) {
           <stop offset="100%" stopColor="currentColor" stopOpacity="0.03" />
         </linearGradient>
       </defs>
-      {/* Onda secundária suave ao fundo (2 ciclos idênticos para loop contínuo) */}
       <path
         d="M 0 31 C 25 41, 65 41, 90 31 C 115 21, 155 21, 180 31 C 205 41, 245 41, 270 31 C 295 21, 335 21, 360 31 L 360 48 L 0 48 Z"
         fill="currentColor"
         fillOpacity="0.12"
       />
-      {/* Preenchimento gradiente da onda principal */}
       <path
         d="M 0 28 C 22 15, 68 15, 90 28 C 112 41, 158 41, 180 28 C 202 15, 248 15, 270 28 C 292 41, 338 41, 360 28 L 360 48 L 0 48 Z"
         fill={`url(#${gradId})`}
       />
-      {/* Linha brilhante da onda principal */}
       <path
         d="M 0 28 C 22 15, 68 15, 90 28 C 112 41, 158 41, 180 28 C 202 15, 248 15, 270 28 C 292 41, 338 41, 360 28"
         fill="none"
@@ -109,6 +126,10 @@ export default function PainelDados({
   const ModalNivelIcon = infoNivelModal?.Icon ?? HelpCircle;
   const tampaAbertaModal =
     registroSelecionado && Number(registroSelecionado.luz) > LIMIAR_TAMPA_LUZ;
+  const intervaloSegundosExibicao = Math.max(
+    Math.round((Number(HISTORICO_INTERVALO_MS) || 30000) / 1000),
+    30
+  );
 
   return (
     <>
@@ -158,7 +179,6 @@ export default function PainelDados({
         </div>
       </section>
 
-      {/* Parâmetros de operação */}
       <section className="card ops-card">
         <h2>Como o sistema opera</h2>
         <ul className="ops-list">
@@ -170,7 +190,7 @@ export default function PainelDados({
           <li>
             <RefreshCw size={15} className="icon-fixed" />
             <span>Consulta ao histórico</span>
-            <b>{HISTORICO_INTERVALO_MS / 1000} s</b>
+            <b>{intervaloSegundosExibicao} s</b>
           </li>
           <li>
             <Ruler size={15} className="icon-fixed" />
@@ -201,7 +221,6 @@ export default function PainelDados({
         </p>
       </section>
 
-      {/* Tabela */}
       <section className="card table-card">
         <div className="card-table-header">
           <h2>Últimos registros ({historico.length} de 100)</h2>
@@ -244,7 +263,7 @@ export default function PainelDados({
                         }
                       }}
                     >
-                      <td>{row.timestamp}</td>
+                      <td>{formatarDataHoraBrasilia(row.timestamp)}</td>
                       <td>
                         <span
                           className={`table-dist-cell ${emZonaCega ? "table-dist-warn" : ""}`}
@@ -274,7 +293,6 @@ export default function PainelDados({
         </div>
       </section>
 
-      {/* Modal: Detalhes do Registro */}
       {registroSelecionado && infoNivelModal && (
         <div
           className="dashboard-modal-backdrop"
@@ -290,7 +308,9 @@ export default function PainelDados({
             <div className="dashboard-modal-header">
               <div>
                 <h2 id="record-detail-modal-title">Detalhes do Registro</h2>
-                <p className="record-modal-subtitle">{registroSelecionado.timestamp}</p>
+                <p className="record-modal-subtitle">
+                  {formatarDataHoraBrasilia(registroSelecionado.timestamp)}
+                </p>
               </div>
               <button
                 type="button"
@@ -303,7 +323,6 @@ export default function PainelDados({
             </div>
 
             <div className="record-modal-content">
-              {/* Classificação do nível da água no momento do registro */}
               <div className={`record-status-banner record-status-${infoNivelModal.classe}`}>
                 <div className="record-status-label">
                   <Droplets size={17} aria-hidden="true" />
@@ -315,7 +334,6 @@ export default function PainelDados({
                 </span>
               </div>
 
-              {/* Grade de leituras do registro */}
               <div className="record-metrics-grid">
                 <div className={`record-metric-card ${emZonaCegaModal ? "is-warn" : ""}`}>
                   <span className="record-metric-label">

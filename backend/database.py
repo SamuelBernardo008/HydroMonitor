@@ -2,7 +2,13 @@
 import json
 import re
 import sqlite3
-from datetime import datetime
+from datetime import datetime, timezone, timedelta
+
+try:
+    from zoneinfo import ZoneInfo
+    FUSO_BRASILIA = ZoneInfo("America/Sao_Paulo")
+except Exception:
+    FUSO_BRASILIA = timezone(timedelta(hours=-3))
 
 try:
     import psycopg2
@@ -37,6 +43,11 @@ _TABELAS_COM_ID = {
 }
 
 _pg_pool = None
+
+
+def agora_brasilia_iso() -> str:
+    """Retorna o carimbo de data/hora atual no fuso oficial de Brasília (UTC-3)."""
+    return datetime.now(FUSO_BRASILIA).isoformat(timespec="seconds")
 
 
 def _obter_pool_postgres():
@@ -781,7 +792,7 @@ def salvar_leitura_no_banco(device_id, dados):
         conn.close()
         return False
 
-    agora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    agora = agora_brasilia_iso()
     cursor.execute(
         """
         INSERT INTO leituras (device_id, timestamp, distancia_cm, luz, nivel, alarme_silenciado, modo_manual, servo_angulo)
