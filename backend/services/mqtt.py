@@ -127,6 +127,7 @@ def obter_status_mqtt_dispositivo(device_id: str) -> bool:
 
 
 def _processar_mensagem_ack(device_id: str, payload_str: str):
+    _log_mqtt(f"[MQTT] ACK bruto de {device_id}: {payload_str!r}")
     partes_ack = payload_str.strip().split("|", 1)
     if len(partes_ack) != 2:
         return
@@ -134,6 +135,7 @@ def _processar_mensagem_ack(device_id: str, payload_str: str):
     comando_id = partes_ack[0].strip().lower()
     resultado = partes_ack[1].strip().lower()
     if len(comando_id) != 32 or resultado not in {"executado", "recusado"}:
+        _log_mqtt(f"[MQTT] ACK ignorado (len_id={len(comando_id)}, resultado={resultado!r})")
         return
 
     _notificar_ack_recebido(comando_id, resultado)
