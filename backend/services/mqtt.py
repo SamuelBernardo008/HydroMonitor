@@ -37,10 +37,35 @@ _mqtt_iniciado = False
 _worker_lock = threading.Lock()
 _conectado_event = threading.Event()
 
+_sub_lock = threading.Lock()
+_dispositivos_conhecidos: set[str] = {"HS-001"}
+_topicos_assinados_ativos: set[str] = set()
+
 _ack_lock = threading.Lock()
 _ack_eventos: dict[str, threading.Event] = {}
 _ack_resultados: dict[str, str] = {}
 _acks_processados: dict[str, float] = {}
+
+
+def _assinar_topicos_exatos_locked(client, device_id: str):
+    did = device_id.strip().upper()
+    if not did or did in _topicos_assinados_ativos:
+        return
+    client.subscribe(f"{MQTT_TOPIC_PREFIX}/{did}/ack", qos=1)
+    client.subscribe(f"{MQTT_TOPIC_PREFIX}/{did}/dados", qos=0)
+    _topicos_assinados_ativos.add(did)
+    _log_mqtt(f"[MQTT] Inscrito nos tópicos exatos de {did}")
+
+
+def assinar_dispositivo(device_id: str):
+    """Garante inscrição direta nos tópicos exatos do dispositivo (evita perda em wildcard público)."""
+    if not device_id:
+        return
+    did = device_id.strip().upper()
+    with _sub_lock:
+        _dispositivos_conhecidos.add(did)
+        if mqtt_client_global is not None and mqtt_client_global.is_connected():
+            _assinar_topicos_exatos_locked(mqtt_client_global, did)
 
 
 def on_connect(client, userdata, flags, reason_code, properties=None):
@@ -48,6 +73,10 @@ def on_connect(client, userdata, flags, reason_code, properties=None):
     if reason_code == 0:
         client.subscribe(TOPICO_TELEMETRIA_WILDCARD, qos=0)
         client.subscribe(TOPICO_ACK_WILDCARD, qos=1)
+        with _sub_lock:
+            _topicos_assinados_ativos.clear()
+            for did in list(_dispositivos_conhecidos):
+                _assinar_topicos_exatos_locked(client, did)
         _conectado_event.set()
 
 
@@ -59,6 +88,8 @@ def on_disconnect(client, userdata, disconnect_flags=None, reason_code=None, pro
     _log_mqtt(f"[MQTT] Desconectado do broker {MQTT_BROKER} (código: {reason_code})")
     _conectado_event.clear()
     ultimo_ping_mqtt_por_device.clear()
+    with _sub_lock:
+        _topicos_assinados_ativos.clear()
 
 
 def on_message(client, userdata, msg):
@@ -114,7 +145,7 @@ def aguardar_ack_comando(comando_id: str, timeout_s: float = COMANDO_ACK_TIMEOUT
         restante = prazo - time.monotonic()
         if restante <= 0:
             break
-        if evento.wait(timeout=min(0.4, restante)):
+        if evento.wait(timeout=min(1.5, restante)):
             break
         try:
             registro = obter_comando_por_id(cid)
@@ -142,6 +173,7 @@ def obter_status_mqtt_dispositivo(device_id: str) -> bool:
     """Retorna True somente se o broker MQTT está conectado e houve telemetria recente."""
     if not device_id:
         return False
+    assinar_dispositivo(device_id)
     if mqtt_client_global is None or not mqtt_client_global.is_connected():
         return False
     ultimo_ping = ultimo_ping_mqtt_por_device.get(device_id.strip().upper())

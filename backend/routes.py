@@ -791,6 +791,7 @@ def enviar_comando():
     if not mqtt_service.garantir_conexao_mqtt(timeout_s=5.0):
         return jsonify({"erro": "Cliente MQTT do servidor ainda está conectando ao broker."}), 503
 
+    mqtt_service.assinar_dispositivo(device_id)
     topico_destino = f"{MQTT_TOPIC_PREFIX}/{device_id}/comandos"
 
     if comando.startswith("PROFUNDIDADE:"):
